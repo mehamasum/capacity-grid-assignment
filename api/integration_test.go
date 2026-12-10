@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -139,6 +140,52 @@ func TestRoutes_HTTPIntegration(t *testing.T) {
 		}
 		if len(found.AllocatedHours) != 3 || found.AllocatedHours[0] != 0 || found.AllocatedHours[1] != 0 || found.AllocatedHours[2] != 0 {
 			t.Fatalf("found.AllocatedHours = %+v, want [0 0 0]", found.AllocatedHours)
+		}
+
+		conflictReq := httptest.NewRequest(
+			http.MethodPatch,
+			fmt.Sprintf("/api/people/%d", personID),
+			strings.NewReader(`{"weeklyHours": 32, "expectedWeeklyHours": 40}`),
+		)
+		conflictRec := httptest.NewRecorder()
+		handler.ServeHTTP(conflictRec, conflictReq)
+		if conflictRec.Code != http.StatusConflict {
+			t.Fatalf("stale PATCH status = %d, want 409", conflictRec.Code)
+		}
+	})
+
+	t.Run("GET /api/capacity supports gzip, server pagination, and overAllocatedOnly", func(t *testing.T) {
+		request := httptest.NewRequest(
+			http.MethodGet,
+			"/api/capacity?from=2025-12-29&to=2026-01-16&overAllocatedOnly=true&limit=10&offset=0",
+			nil,
+		)
+		request.Header.Set("Accept-Encoding", "gzip")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", recorder.Code)
+		}
+		if recorder.Header().Get("Content-Encoding") != "gzip" {
+			t.Fatalf("Content-Encoding = %q, want gzip", recorder.Header().Get("Content-Encoding"))
+		}
+
+		gzReader, err := gzip.NewReader(recorder.Body)
+		if err != nil {
+			t.Fatalf("gzip reader: %v", err)
+		}
+		defer gzReader.Close()
+
+		var capacity CapacityResponse
+		if err := json.NewDecoder(gzReader).Decode(&capacity); err != nil {
+			t.Fatalf("decode gzipped capacity: %v", err)
+		}
+		if capacity.TotalPeople != 500 || capacity.FilteredPeople != 41 || capacity.OverAllocatedPeople != 41 {
+			t.Fatalf("counts = (%d, %d, %d), want (500, 41, 41)", capacity.TotalPeople, capacity.FilteredPeople, capacity.OverAllocatedPeople)
+		}
+		if len(capacity.People) != 10 {
+			t.Fatalf("len(People) = %d, want 10", len(capacity.People))
 		}
 	})
 }

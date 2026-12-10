@@ -38,12 +38,12 @@ func TestParseUpdatePersonBody(t *testing.T) {
 
 	for _, testCase := range validCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			gotHours, err := parseUpdatePersonBody(strings.NewReader(testCase.body))
+			gotInput, err := parseUpdatePersonBody(strings.NewReader(testCase.body))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if gotHours != testCase.want {
-				t.Fatalf("got %v, want %v", gotHours, testCase.want)
+			if gotInput.weeklyHours != testCase.want {
+				t.Fatalf("got %v, want %v", gotInput.weeklyHours, testCase.want)
 			}
 		})
 	}
@@ -132,7 +132,7 @@ func TestUpdatePersonWeeklyHours_Integration(t *testing.T) {
 			t.Fatalf("insert person: %v", err)
 		}
 
-		updated, err := updatePersonWeeklyHours(ctx, tx, personID, 24.5)
+		updated, err := updatePersonWeeklyHours(ctx, tx, personID, 24.5, nil)
 		if err != nil {
 			t.Fatalf("updatePersonWeeklyHours: %v", err)
 		}
@@ -140,9 +140,15 @@ func TestUpdatePersonWeeklyHours_Integration(t *testing.T) {
 			t.Fatalf("updated = %+v", updated)
 		}
 
-		zeroed, err := updatePersonWeeklyHours(ctx, tx, personID, 0)
+		staleExpected := 40.0
+		if _, err := updatePersonWeeklyHours(ctx, tx, personID, 16, &staleExpected); !errors.Is(err, errCapacityConflict) {
+			t.Fatalf("stale expected err = %v, want errCapacityConflict", err)
+		}
+
+		currentExpected := 24.5
+		zeroed, err := updatePersonWeeklyHours(ctx, tx, personID, 0, &currentExpected)
 		if err != nil {
-			t.Fatalf("update to zero: %v", err)
+			t.Fatalf("update to zero with matching expectedWeeklyHours: %v", err)
 		}
 		if zeroed.WeeklyHours != 0 {
 			t.Fatalf("zeroed.WeeklyHours = %v, want 0", zeroed.WeeklyHours)
@@ -172,9 +178,15 @@ func TestUpdatePersonWeeklyHours_Integration(t *testing.T) {
 		}
 		defer tx.Rollback(ctx)
 
-		_, err = updatePersonWeeklyHours(ctx, tx, 99999999, 40)
+		_, err = updatePersonWeeklyHours(ctx, tx, 99999999, 40, nil)
 		if !errors.Is(err, errPersonNotFound) {
 			t.Fatalf("err = %v, want errPersonNotFound", err)
+		}
+
+		expected := 40.0
+		_, err = updatePersonWeeklyHours(ctx, tx, 99999999, 32, &expected)
+		if !errors.Is(err, errPersonNotFound) {
+			t.Fatalf("missing with expected err = %v, want errPersonNotFound", err)
 		}
 	})
 }

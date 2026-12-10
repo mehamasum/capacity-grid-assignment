@@ -129,6 +129,35 @@ func TestBuildCapacityResponse(t *testing.T) {
 	}
 }
 
+func TestApplyCapacityFilter(t *testing.T) {
+	base := CapacityResponse{
+		From:                "2025-12-29",
+		To:                  "2026-01-18",
+		TotalPeople:         3,
+		FilteredPeople:      3,
+		OverAllocatedPeople: 2,
+		Weeks:               []WeekSummary{{Start: "2025-12-29", End: "2026-01-04"}},
+		People: []PersonCapacity{
+			{ID: 1, Name: "Ana Ferreira", WeeklyHours: 40, AllocatedHours: []float64{40}},
+			{ID: 4, Name: "Dee Okafor", WeeklyHours: 40, AllocatedHours: []float64{45}},
+			{ID: 5, Name: "Eli Nakamura", WeeklyHours: 0, AllocatedHours: []float64{20}},
+		},
+	}
+
+	filtered := applyCapacityFilter(base, capacityFilter{overAllocatedOnly: true, limit: 1, offset: 1})
+	if filtered.TotalPeople != 3 || filtered.FilteredPeople != 2 || filtered.OverAllocatedPeople != 2 {
+		t.Fatalf("counts = (%d, %d, %d), want (3, 2, 2)", filtered.TotalPeople, filtered.FilteredPeople, filtered.OverAllocatedPeople)
+	}
+	if len(filtered.People) != 1 || filtered.People[0].Name != "Eli Nakamura" {
+		t.Fatalf("page people = %+v, want [Eli Nakamura]", filtered.People)
+	}
+
+	searched := applyCapacityFilter(base, capacityFilter{searchQuery: "dee"})
+	if searched.FilteredPeople != 1 || searched.People[0].ID != 4 {
+		t.Fatalf("searched = %+v, want Dee Okafor", searched)
+	}
+}
+
 func TestHandleCapacity_BadRequests(t *testing.T) {
 	srv := &server{}
 
@@ -137,6 +166,9 @@ func TestHandleCapacity_BadRequests(t *testing.T) {
 		"/api/capacity?from=2026-01-05",
 		"/api/capacity?from=bad&to=2026-01-05",
 		"/api/capacity?from=2026-01-12&to=2026-01-05",
+		"/api/capacity?from=2025-12-29&to=2026-01-16&limit=0",
+		"/api/capacity?from=2025-12-29&to=2026-01-16&offset=-1",
+		"/api/capacity?from=2025-12-29&to=2026-01-16&overAllocatedOnly=maybe",
 	}
 
 	for _, requestURL := range invalidURLs {

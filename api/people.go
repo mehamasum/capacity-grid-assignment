@@ -26,7 +26,19 @@ WHERE id = $2
 RETURNING id, name, weekly_hours::double precision
 `
 
-var errPersonNotFound = errors.New("person not found")
+const updatePersonIfExpectedQuery = `
+UPDATE people
+SET weekly_hours = $1
+WHERE id = $2 AND weekly_hours = $3
+RETURNING id, name, weekly_hours::double precision
+`
+
+const personExistsQuery = `SELECT EXISTS(SELECT 1 FROM people WHERE id = $1)`
+
+var (
+	errPersonNotFound  = errors.New("person not found")
+	errCapacityConflict = errors.New("weekly hours were updated by another session; refresh and try again")
+)
 
 type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
@@ -40,12 +52,19 @@ type PersonResponse struct {
 }
 
 type updatePersonRequest struct {
-	WeeklyHours *float64 `json:"weeklyHours"`
+	WeeklyHours         *float64 `json:"weeklyHours"`
+	ExpectedWeeklyHours *float64 `json:"expectedWeeklyHours"`
+}
+
+type updatePersonInput struct {
+	weeklyHours         float64
+	expectedWeeklyHours *float64
 }
 
 // handleUpdatePerson serves PATCH /api/people/{id}.
 // It validates and updates a person's weekly_hours capacity and returns the
-// updated person record so callers can keep grid state consistent.
+// updated person record. If expectedWeeklyHours is supplied and does not match
+// the current stored value, it returns 409 Conflict.
 func (s *server) handleUpdatePerson(writer http.ResponseWriter, request *http.Request) {
 	personID, err := parsePersonID(request.PathValue("id"))
 	if err != nil {
@@ -54,15 +73,19 @@ func (s *server) handleUpdatePerson(writer http.ResponseWriter, request *http.Re
 	}
 
 	request.Body = http.MaxBytesReader(writer, request.Body, maxUpdateBodyBytes)
-	weeklyHours, err := parseUpdatePersonBody(request.Body)
+	input, err := parseUpdatePersonBody(request.Body)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	person, err := updatePersonWeeklyHours(request.Context(), s.db, personID, weeklyHours)
+	person, err := updatePersonWeeklyHours(request.Context(), s.db, personID, input.weeklyHours, input.expectedWeeklyHours)
 	if errors.Is(err, errPersonNotFound) {
 		writeError(writer, http.StatusNotFound, "person not found")
+		return
+	}
+	if errors.Is(err, errCapacityConflict) {
+		writeError(writer, http.StatusConflict, err.Error())
 		return
 	}
 	if err != nil {
@@ -83,30 +106,45 @@ func parsePersonID(rawID string) (int, error) {
 	return int(personID), nil
 }
 
-func parseUpdatePersonBody(body io.Reader) (float64, error) {
+func parseUpdatePersonBody(body io.Reader) (updatePersonInput, error) {
 	var payload updatePersonRequest
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(&payload); err != nil {
-		return 0, errors.New("request body must be valid JSON with weeklyHours")
+		return updatePersonInput{}, errors.New("request body must be valid JSON with weeklyHours")
 	}
 
 	var trailingToken any
 	if err := decoder.Decode(&trailingToken); !errors.Is(err, io.EOF) {
-		return 0, errors.New("request body must contain a single JSON object")
+		return updatePersonInput{}, errors.New("request body must contain a single JSON object")
 	}
 
 	if payload.WeeklyHours == nil {
-		return 0, errors.New("weeklyHours is required")
+		return updatePersonInput{}, errors.New("weeklyHours is required")
 	}
 
-	hours := *payload.WeeklyHours
+	if err := validateWeeklyHours("weeklyHours", *payload.WeeklyHours); err != nil {
+		return updatePersonInput{}, err
+	}
+
+	if payload.ExpectedWeeklyHours != nil {
+		if err := validateWeeklyHours("expectedWeeklyHours", *payload.ExpectedWeeklyHours); err != nil {
+			return updatePersonInput{}, err
+		}
+	}
+
+	return updatePersonInput{
+		weeklyHours:         *payload.WeeklyHours,
+		expectedWeeklyHours: payload.ExpectedWeeklyHours,
+	}, nil
+}
+
+func validateWeeklyHours(fieldName string, hours float64) error {
 	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 0 || hours > maxWeeklyHours {
-		return 0, fmt.Errorf("weeklyHours must be between 0 and %.0f", maxWeeklyHours)
+		return fmt.Errorf("%s must be between 0 and %.0f", fieldName, maxWeeklyHours)
 	}
-
-	return hours, nil
+	return nil
 }
 
 func updatePersonWeeklyHours(
@@ -114,11 +152,29 @@ func updatePersonWeeklyHours(
 	db rowQuerier,
 	personID int,
 	weeklyHours float64,
+	expectedWeeklyHours *float64,
 ) (PersonResponse, error) {
 	var person PersonResponse
-	err := db.QueryRow(ctx, updatePersonWeeklyHoursQuery, weeklyHours, personID).
-		Scan(&person.ID, &person.Name, &person.WeeklyHours)
+	var err error
+
+	if expectedWeeklyHours != nil {
+		err = db.QueryRow(ctx, updatePersonIfExpectedQuery, weeklyHours, personID, *expectedWeeklyHours).
+			Scan(&person.ID, &person.Name, &person.WeeklyHours)
+	} else {
+		err = db.QueryRow(ctx, updatePersonWeeklyHoursQuery, weeklyHours, personID).
+			Scan(&person.ID, &person.Name, &person.WeeklyHours)
+	}
+
 	if errors.Is(err, pgx.ErrNoRows) {
+		if expectedWeeklyHours != nil {
+			var exists bool
+			if existsErr := db.QueryRow(ctx, personExistsQuery, personID).Scan(&exists); existsErr != nil {
+				return PersonResponse{}, fmt.Errorf("check person exists: %w", existsErr)
+			}
+			if exists {
+				return PersonResponse{}, errCapacityConflict
+			}
+		}
 		return PersonResponse{}, errPersonNotFound
 	}
 	if err != nil {

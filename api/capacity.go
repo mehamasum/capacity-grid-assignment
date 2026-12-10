@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,6 +17,7 @@ import (
 const (
 	// maxCapacityWeeks caps a single query at roughly two years of weekly columns.
 	maxCapacityWeeks = 105
+	maxPageLimit     = 500
 	daysPerWeek      = 7
 	sundayDayOffset  = 6
 )
@@ -58,10 +62,13 @@ type dbQuerier interface {
 
 // CapacityResponse is the JSON payload returned by GET /api/capacity.
 type CapacityResponse struct {
-	From   string           `json:"from"`
-	To     string           `json:"to"`
-	Weeks  []WeekSummary    `json:"weeks"`
-	People []PersonCapacity `json:"people"`
+	From                string           `json:"from"`
+	To                  string           `json:"to"`
+	TotalPeople         int              `json:"totalPeople"`
+	FilteredPeople      int              `json:"filteredPeople"`
+	OverAllocatedPeople int              `json:"overAllocatedPeople"`
+	Weeks               []WeekSummary    `json:"weeks"`
+	People              []PersonCapacity `json:"people"`
 }
 
 // WeekSummary describes a single Monday-Sunday column in the capacity grid.
@@ -79,6 +86,13 @@ type PersonCapacity struct {
 	AllocatedHours []float64 `json:"allocatedHours"`
 }
 
+type capacityFilter struct {
+	searchQuery       string
+	overAllocatedOnly bool
+	limit             int
+	offset            int
+}
+
 type personRow struct {
 	id          int
 	name        string
@@ -92,13 +106,16 @@ type allocationRow struct {
 }
 
 // handleCapacity serves GET /api/capacity?from=YYYY-MM-DD&to=YYYY-MM-DD.
-// It returns weekly allocated hours and weekly capacity for every person across
-// the Monday-Sunday weeks overlapping the requested date range.
+// Optional query params: q, overAllocatedOnly, limit, offset.
 func (s *server) handleCapacity(writer http.ResponseWriter, request *http.Request) {
-	startWeek, endWeek, err := parseCapacityRange(
-		request.URL.Query().Get("from"),
-		request.URL.Query().Get("to"),
-	)
+	query := request.URL.Query()
+	startWeek, endWeek, err := parseCapacityRange(query.Get("from"), query.Get("to"))
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	filter, err := parseCapacityFilter(query)
 	if err != nil {
 		writeError(writer, http.StatusBadRequest, err.Error())
 		return
@@ -111,7 +128,77 @@ func (s *server) handleCapacity(writer http.ResponseWriter, request *http.Reques
 		return
 	}
 
-	writeJSON(writer, http.StatusOK, capacity)
+	writeJSON(writer, http.StatusOK, applyCapacityFilter(capacity, filter))
+}
+
+func parseCapacityFilter(query url.Values) (capacityFilter, error) {
+	var filter capacityFilter
+	filter.searchQuery = strings.TrimSpace(query.Get("q"))
+
+	if rawOver := query.Get("overAllocatedOnly"); rawOver != "" {
+		parsedOver, err := strconv.ParseBool(rawOver)
+		if err != nil {
+			return capacityFilter{}, errors.New("overAllocatedOnly must be true or false")
+		}
+		filter.overAllocatedOnly = parsedOver
+	}
+
+	if rawLimit := query.Get("limit"); rawLimit != "" {
+		parsedLimit, err := strconv.Atoi(rawLimit)
+		if err != nil || parsedLimit <= 0 || parsedLimit > maxPageLimit {
+			return capacityFilter{}, fmt.Errorf("limit must be between 1 and %d", maxPageLimit)
+		}
+		filter.limit = parsedLimit
+	}
+
+	if rawOffset := query.Get("offset"); rawOffset != "" {
+		parsedOffset, err := strconv.Atoi(rawOffset)
+		if err != nil || parsedOffset < 0 {
+			return capacityFilter{}, errors.New("offset must be a non-negative integer")
+		}
+		filter.offset = parsedOffset
+	}
+
+	return filter, nil
+}
+
+func applyCapacityFilter(capacity CapacityResponse, filter capacityFilter) CapacityResponse {
+	normalizedQuery := strings.ToLower(filter.searchQuery)
+	matchedPeople := make([]PersonCapacity, 0, len(capacity.People))
+
+	for _, person := range capacity.People {
+		if normalizedQuery != "" && !strings.Contains(strings.ToLower(person.Name), normalizedQuery) {
+			continue
+		}
+		if filter.overAllocatedOnly && !isPersonOverAllocated(person) {
+			continue
+		}
+		matchedPeople = append(matchedPeople, person)
+	}
+
+	capacity.FilteredPeople = len(matchedPeople)
+	capacity.People = paginatePeople(matchedPeople, filter.offset, filter.limit)
+	return capacity
+}
+
+func paginatePeople(people []PersonCapacity, offset, limit int) []PersonCapacity {
+	if offset >= len(people) {
+		return []PersonCapacity{}
+	}
+	if limit <= 0 {
+		return people[offset:]
+	}
+	end := min(offset+limit, len(people))
+	return people[offset:end]
+}
+
+func isPersonOverAllocated(person PersonCapacity) bool {
+	for _, allocated := range person.AllocatedHours {
+		if allocated > person.WeeklyHours {
+			return true
+		}
+	}
+	return false
 }
 
 // parseCapacityRange validates from/to query dates and snaps them to the
@@ -246,11 +333,21 @@ func buildCapacityResponse(
 	personRows, personIndexByID := buildPersonCapacities(people, weekCount)
 	assignWeeklyAllocations(personRows, personIndexByID, weekIndexByStart, allocations)
 
+	overAllocatedCount := 0
+	for _, person := range personRows {
+		if isPersonOverAllocated(person) {
+			overAllocatedCount++
+		}
+	}
+
 	return CapacityResponse{
-		From:   weeks[0].Start,
-		To:     weeks[len(weeks)-1].End,
-		Weeks:  weeks,
-		People: personRows,
+		From:                weeks[0].Start,
+		To:                  weeks[len(weeks)-1].End,
+		TotalPeople:         len(personRows),
+		FilteredPeople:      len(personRows),
+		OverAllocatedPeople: overAllocatedCount,
+		Weeks:               weeks,
+		People:              personRows,
 	}
 }
 
