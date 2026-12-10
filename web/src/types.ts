@@ -13,6 +13,9 @@ export type PersonCapacity = {
 export type CapacityResponse = {
   from: string
   to: string
+  totalPeople?: number
+  filteredPeople?: number
+  overAllocatedPeople?: number
   weeks: WeekSummary[]
   people: PersonCapacity[]
 }

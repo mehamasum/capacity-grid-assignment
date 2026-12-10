@@ -20,3 +20,6 @@ left unfinished. Append as you go; a line or two per entry is right.
   - Clamped `parsePersonID` in `api/people.go` to 32-bit `int32` (`strconv.ParseInt(..., 10, 32)`) so IDs > `2147483647` return `400` instead of a Postgres `int4` overflow `500`.
   - Tightened `parseIsoDateUtc` in `web/src/dateUtils.ts` against impossible calendar dates (`2026-02-30`) and 2-digit year coercion (`0002` -> `1902`).
   - Added `patchSeqRef` / `patchOverridesRef` reconciliation in `web/src/CapacityGrid.tsx` so an older in-flight `GET` resolving after a `PATCH` cannot overwrite the newly saved `weeklyHours`.
+- **Optional production upgrades (`api/` & `web/`)**:
+  - Added `withGzip` middleware in `api/main.go`, server-side `q`/`overAllocatedOnly`/`limit`/`offset` filtering + `totalPeople`/`filteredPeople`/`overAllocatedPeople` metadata in `api/capacity.go`, and optional `expectedWeeklyHours` optimistic locking (`409 Conflict`) in `api/people.go`.
+  - Wired `CapacityGrid` to server-side pagination/filtering (with automatic fallback for in-memory test payloads), added `3w`/`6w`/`12w` presets + `Reset` button, and added a `409 Conflict` refresh banner.
