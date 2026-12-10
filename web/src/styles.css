@@ -1,3 +1,38 @@
 .range {
   font-variant-numeric: tabular-nums;
 }
+
+.capacity-cell {
+  min-width: 130px;
+  font-variant-numeric: tabular-nums;
+}
+
+.capacity-cell--over {
+  background-color: rgba(211, 47, 47, 0.08);
+  box-shadow: inset 3px 0 0 #d32f2f;
+}
+
+.capacity-cell__hours {
+  font-size: 0.875rem;
+  line-height: 1.43;
+  font-weight: 500;
+  color: rgba(0, 0, 0, 0.87);
+}
+
+.capacity-cell--over .capacity-cell__hours {
+  font-weight: 700;
+  color: #b71c1c;
+}
+
+.capacity-cell__detail {
+  display: block;
+  font-size: 0.75rem;
+  line-height: 1.66;
+  font-weight: 400;
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.capacity-cell--over .capacity-cell__detail {
+  font-weight: 600;
+  color: #b71c1c;
+}

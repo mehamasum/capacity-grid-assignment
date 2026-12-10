@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   Alert,
   Box,
@@ -15,6 +15,18 @@ import type { PersonCapacity } from './types'
 
 const MAX_WEEKLY_HOURS = 168
 
+const VISUALLY_HIDDEN_SX = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const
+
 type Props = {
   person: PersonCapacity
   isEditing: boolean
@@ -25,7 +37,7 @@ type Props = {
   onSaveWeeklyHours: (personId: number, weeklyHours: number) => Promise<void>
 }
 
-export function PersonRow({
+export const PersonRow = memo(function PersonRow({
   person,
   isEditing,
   isSaving,
@@ -120,7 +132,6 @@ export function PersonRow({
                 size="small"
                 variant="outlined"
                 onClick={() => onStartEdit(person.id)}
-                aria-label={`Edit weekly hours for ${person.name}`}
                 sx={{
                   height: 24,
                   px: 1,
@@ -130,7 +141,10 @@ export function PersonRow({
                   minWidth: 0,
                 }}
               >
-                {formatHours(person.weeklyHours)}h / wk · Edit
+                {formatHours(person.weeklyHours)}h / wk · Edit{' '}
+                <Box component="span" sx={VISUALLY_HIDDEN_SX}>
+                  weekly hours for {person.name}
+                </Box>
               </Button>
             </Box>
           ) : (
@@ -209,30 +223,17 @@ export function PersonRow({
           <TableCell
             key={weekIndex}
             data-overallocated={status.isOverAllocated ? 'true' : 'false'}
-            sx={{
-              minWidth: 130,
-              fontVariantNumeric: 'tabular-nums',
-              bgcolor: status.isOverAllocated ? 'rgba(211, 47, 47, 0.08)' : 'transparent',
-              boxShadow: status.isOverAllocated ? 'inset 3px 0 0 #d32f2f' : 'none',
-            }}
+            className={
+              status.isOverAllocated ? 'capacity-cell capacity-cell--over' : 'capacity-cell'
+            }
           >
-            <Typography
-              variant="body2"
-              color={status.isOverAllocated ? 'error.dark' : 'text.primary'}
-              sx={{ fontWeight: status.isOverAllocated ? 700 : 500 }}
-            >
+            <div className="capacity-cell__hours">
               {allocatedLabel} / {capacityLabel}
-            </Typography>
-            <Typography
-              variant="caption"
-              color={status.isOverAllocated ? 'error.main' : 'text.secondary'}
-              sx={{ display: 'block', fontWeight: status.isOverAllocated ? 600 : 400 }}
-            >
-              {detailLabel}
-            </Typography>
+            </div>
+            <span className="capacity-cell__detail">{detailLabel}</span>
           </TableCell>
         )
       })}
     </TableRow>
   )
-}
+})

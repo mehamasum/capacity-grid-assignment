@@ -125,17 +125,17 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     commitRange(nextFrom, nextTo)
   }
 
-  const handleStartEdit = (personId: number) => {
+  const handleStartEdit = useCallback((personId: number) => {
     setEditingPersonId(personId)
     setSaveError(null)
-  }
+  }, [])
 
-  const handleCancelEdit = () => {
+  const handleCancelEdit = useCallback(() => {
     setEditingPersonId(null)
     setSaveError(null)
-  }
+  }, [])
 
-  const handleSaveWeeklyHours = async (personId: number, weeklyHours: number) => {
+  const handleSaveWeeklyHours = useCallback(async (personId: number, weeklyHours: number) => {
     setSavingPersonId(personId)
     setSaveError(null)
 
@@ -159,14 +159,20 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     } finally {
       setSavingPersonId(null)
     }
-  }
+  }, [])
 
-  const overAllocatedCount = useMemo(() => {
-    if (!data) return 0
-    return data.people.filter((person) =>
-      person.allocatedHours.some((allocated) => allocated > person.weeklyHours),
-    ).length
+  const overAllocatedIds = useMemo(() => {
+    const ids = new Set<number>()
+    if (!data) return ids
+    for (const person of data.people) {
+      if (person.allocatedHours.some((allocated) => allocated > person.weeklyHours)) {
+        ids.add(person.id)
+      }
+    }
+    return ids
   }, [data])
+
+  const overAllocatedCount = overAllocatedIds.size
 
   const filteredPeople = useMemo(() => {
     if (!data) return []
@@ -175,15 +181,12 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       if (normalizedQuery && !person.name.toLowerCase().includes(normalizedQuery)) {
         return false
       }
-      if (
-        overAllocatedOnly &&
-        !person.allocatedHours.some((allocated) => allocated > person.weeklyHours)
-      ) {
+      if (overAllocatedOnly && !overAllocatedIds.has(person.id)) {
         return false
       }
       return true
     })
-  }, [data, searchQuery, overAllocatedOnly])
+  }, [data, searchQuery, overAllocatedOnly, overAllocatedIds])
 
   const paginatedPeople = useMemo(() => {
     const startIndex = page * rowsPerPage
