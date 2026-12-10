@@ -46,61 +46,61 @@ type updatePersonRequest struct {
 // handleUpdatePerson serves PATCH /api/people/{id}.
 // It validates and updates a person's weekly_hours capacity and returns the
 // updated person record so callers can keep grid state consistent.
-func (s *server) handleUpdatePerson(w http.ResponseWriter, r *http.Request) {
-	id, err := parsePersonID(r.PathValue("id"))
+func (s *server) handleUpdatePerson(writer http.ResponseWriter, request *http.Request) {
+	personID, err := parsePersonID(request.PathValue("id"))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxUpdateBodyBytes)
-	weeklyHours, err := parseUpdatePersonBody(r.Body)
+	request.Body = http.MaxBytesReader(writer, request.Body, maxUpdateBodyBytes)
+	weeklyHours, err := parseUpdatePersonBody(request.Body)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	person, err := updatePersonWeeklyHours(r.Context(), s.db, id, weeklyHours)
+	person, err := updatePersonWeeklyHours(request.Context(), s.db, personID, weeklyHours)
 	if errors.Is(err, errPersonNotFound) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "person not found"})
+		writeError(writer, http.StatusNotFound, "person not found")
 		return
 	}
 	if err != nil {
-		log.Printf("update person %d: %v", id, err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update person"})
+		log.Printf("update person %d: %v", personID, err)
+		writeError(writer, http.StatusInternalServerError, "failed to update person")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, person)
+	writeJSON(writer, http.StatusOK, person)
 }
 
-func parsePersonID(raw string) (int, error) {
-	id, err := strconv.Atoi(raw)
-	if err != nil || id <= 0 {
+func parsePersonID(rawID string) (int, error) {
+	personID, err := strconv.Atoi(rawID)
+	if err != nil || personID <= 0 {
 		return 0, errors.New("person id must be a positive integer")
 	}
-	return id, nil
+	return personID, nil
 }
 
 func parseUpdatePersonBody(body io.Reader) (float64, error) {
-	var req updatePersonRequest
-	dec := json.NewDecoder(body)
-	dec.DisallowUnknownFields()
+	var payload updatePersonRequest
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
 
-	if err := dec.Decode(&req); err != nil {
+	if err := decoder.Decode(&payload); err != nil {
 		return 0, errors.New("request body must be valid JSON with weeklyHours")
 	}
 
-	var extra any
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+	var trailingToken any
+	if err := decoder.Decode(&trailingToken); !errors.Is(err, io.EOF) {
 		return 0, errors.New("request body must contain a single JSON object")
 	}
 
-	if req.WeeklyHours == nil {
+	if payload.WeeklyHours == nil {
 		return 0, errors.New("weeklyHours is required")
 	}
 
-	hours := *req.WeeklyHours
+	hours := *payload.WeeklyHours
 	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 0 || hours > maxWeeklyHours {
 		return 0, fmt.Errorf("weeklyHours must be between 0 and %.0f", maxWeeklyHours)
 	}
@@ -108,9 +108,14 @@ func parseUpdatePersonBody(body io.Reader) (float64, error) {
 	return hours, nil
 }
 
-func updatePersonWeeklyHours(ctx context.Context, db rowQuerier, id int, weeklyHours float64) (PersonResponse, error) {
+func updatePersonWeeklyHours(
+	ctx context.Context,
+	db rowQuerier,
+	personID int,
+	weeklyHours float64,
+) (PersonResponse, error) {
 	var person PersonResponse
-	err := db.QueryRow(ctx, updatePersonWeeklyHoursQuery, weeklyHours, id).
+	err := db.QueryRow(ctx, updatePersonWeeklyHoursQuery, weeklyHours, personID).
 		Scan(&person.ID, &person.Name, &person.WeeklyHours)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PersonResponse{}, errPersonNotFound

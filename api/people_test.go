@@ -14,13 +14,13 @@ import (
 )
 
 func TestParsePersonID(t *testing.T) {
-	if id, err := parsePersonID("42"); err != nil || id != 42 {
-		t.Fatalf("parsePersonID(\"42\") = (%d, %v), want (42, nil)", id, err)
+	if personID, err := parsePersonID("42"); err != nil || personID != 42 {
+		t.Fatalf("parsePersonID(\"42\") = (%d, %v), want (42, nil)", personID, err)
 	}
 
-	for _, raw := range []string{"", "0", "-1", "abc", "1.5"} {
-		if _, err := parsePersonID(raw); err == nil {
-			t.Fatalf("parsePersonID(%q) expected error, got nil", raw)
+	for _, rawID := range []string{"", "0", "-1", "abc", "1.5"} {
+		if _, err := parsePersonID(rawID); err == nil {
+			t.Fatalf("parsePersonID(%q) expected error, got nil", rawID)
 		}
 	}
 }
@@ -36,14 +36,14 @@ func TestParseUpdatePersonBody(t *testing.T) {
 		{name: "max capacity", body: `{"weeklyHours": 168}`, want: 168},
 	}
 
-	for _, tc := range validCases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := parseUpdatePersonBody(strings.NewReader(tc.body))
+	for _, testCase := range validCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			gotHours, err := parseUpdatePersonBody(strings.NewReader(testCase.body))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got != tc.want {
-				t.Fatalf("got %v, want %v", got, tc.want)
+			if gotHours != testCase.want {
+				t.Fatalf("got %v, want %v", gotHours, testCase.want)
 			}
 		})
 	}
@@ -62,21 +62,21 @@ func TestParseUpdatePersonBody(t *testing.T) {
 		{name: "trailing json", body: `{"weeklyHours": 40}{}`},
 	}
 
-	for _, tc := range invalidCases {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := parseUpdatePersonBody(strings.NewReader(tc.body)); err == nil {
-				t.Fatalf("expected error for %s, got nil", tc.name)
+	for _, testCase := range invalidCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, err := parseUpdatePersonBody(strings.NewReader(testCase.body)); err == nil {
+				t.Fatalf("expected error for %s, got nil", testCase.name)
 			}
 		})
 	}
 }
 
 func TestHandleUpdatePerson_BadRequests(t *testing.T) {
-	s := &server{}
+	srv := &server{}
 	mux := http.NewServeMux()
-	mux.HandleFunc("PATCH /api/people/{id}", s.handleUpdatePerson)
+	mux.HandleFunc("PATCH /api/people/{id}", srv.handleUpdatePerson)
 
-	cases := []struct {
+	testCases := []struct {
 		name string
 		path string
 		body string
@@ -87,20 +87,20 @@ func TestHandleUpdatePerson_BadRequests(t *testing.T) {
 		{name: "negative weeklyHours", path: "/api/people/1", body: `{"weeklyHours": -5}`},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPatch, tc.path, strings.NewReader(tc.body))
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPatch, testCase.path, strings.NewReader(testCase.body))
+			recorder := httptest.NewRecorder()
+			mux.ServeHTTP(recorder, request)
 
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400", rec.Code)
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", recorder.Code)
 			}
-			var resp map[string]string
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			var errorBody map[string]string
+			if err := json.Unmarshal(recorder.Body.Bytes(), &errorBody); err != nil {
 				t.Fatalf("invalid json: %v", err)
 			}
-			if resp["error"] == "" {
+			if errorBody["error"] == "" {
 				t.Fatalf("expected non-empty error message")
 			}
 		})
@@ -149,19 +149,19 @@ func TestUpdatePersonWeeklyHours_Integration(t *testing.T) {
 		}
 
 		start, end, _ := parseCapacityRange("2025-12-29", "2026-01-04")
-		capResp, err := fetchCapacity(ctx, tx, start, end)
+		capacityResp, err := fetchCapacity(ctx, tx, start, end)
 		if err != nil {
 			t.Fatalf("fetchCapacity: %v", err)
 		}
-		var found *PersonCapacity
-		for i := range capResp.People {
-			if capResp.People[i].ID == personID {
-				found = &capResp.People[i]
+		var matchedPerson *PersonCapacity
+		for idx := range capacityResp.People {
+			if capacityResp.People[idx].ID == personID {
+				matchedPerson = &capacityResp.People[idx]
 				break
 			}
 		}
-		if found == nil || found.WeeklyHours != 0 {
-			t.Fatalf("capacity row after update = %+v, want weeklyHours=0", found)
+		if matchedPerson == nil || matchedPerson.WeeklyHours != 0 {
+			t.Fatalf("capacity row after update = %+v, want weeklyHours=0", matchedPerson)
 		}
 	})
 

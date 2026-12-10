@@ -13,7 +13,7 @@ import (
 )
 
 func TestParseCapacityRange(t *testing.T) {
-	cases := []struct {
+	testCases := []struct {
 		name      string
 		from      string
 		to        string
@@ -68,10 +68,10 @@ func TestParseCapacityRange(t *testing.T) {
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			start, end, err := parseCapacityRange(tc.from, tc.to)
-			if tc.wantErr {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			start, end, err := parseCapacityRange(testCase.from, testCase.to)
+			if testCase.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got nil")
 				}
@@ -80,11 +80,11 @@ func TestParseCapacityRange(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got := start.Format(time.DateOnly); got != tc.wantStart {
-				t.Fatalf("start = %s, want %s", got, tc.wantStart)
+			if gotStart := start.Format(time.DateOnly); gotStart != testCase.wantStart {
+				t.Fatalf("start = %s, want %s", gotStart, testCase.wantStart)
 			}
-			if got := end.Format(time.DateOnly); got != tc.wantEnd {
-				t.Fatalf("end = %s, want %s", got, tc.wantEnd)
+			if gotEnd := end.Format(time.DateOnly); gotEnd != testCase.wantEnd {
+				t.Fatalf("end = %s, want %s", gotEnd, testCase.wantEnd)
 			}
 		})
 	}
@@ -98,61 +98,61 @@ func TestBuildCapacityResponse(t *testing.T) {
 		{id: 1, name: "Ana", weeklyHours: 40},
 		{id: 5, name: "Eli", weeklyHours: 0},
 	}
-	allocs := []allocationRow{
+	allocations := []allocationRow{
 		{personID: 1, weekStart: time.Date(2025, 12, 29, 0, 0, 0, 0, time.UTC), allocatedHours: 40},
 		{personID: 5, weekStart: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), allocatedHours: 20},
 	}
 
-	resp := buildCapacityResponse(start, end, people, allocs)
-	if resp.From != "2025-12-29" || resp.To != "2026-01-18" {
-		t.Fatalf("range = %s..%s, want 2025-12-29..2026-01-18", resp.From, resp.To)
+	response := buildCapacityResponse(start, end, people, allocations)
+	if response.From != "2025-12-29" || response.To != "2026-01-18" {
+		t.Fatalf("range = %s..%s, want 2025-12-29..2026-01-18", response.From, response.To)
 	}
-	if len(resp.Weeks) != 3 {
-		t.Fatalf("len(Weeks) = %d, want 3", len(resp.Weeks))
+	if len(response.Weeks) != 3 {
+		t.Fatalf("len(Weeks) = %d, want 3", len(response.Weeks))
 	}
-	if resp.Weeks[1].Start != "2026-01-05" || resp.Weeks[1].End != "2026-01-11" {
-		t.Fatalf("week 1 = %+v", resp.Weeks[1])
+	if response.Weeks[1].Start != "2026-01-05" || response.Weeks[1].End != "2026-01-11" {
+		t.Fatalf("week 1 = %+v", response.Weeks[1])
 	}
-	if len(resp.People) != 2 {
-		t.Fatalf("len(People) = %d, want 2", len(resp.People))
+	if len(response.People) != 2 {
+		t.Fatalf("len(People) = %d, want 2", len(response.People))
 	}
-	if resp.People[0].AllocatedHours[0] != 40 || resp.People[0].AllocatedHours[1] != 0 {
-		t.Fatalf("Ana allocations = %+v", resp.People[0].AllocatedHours)
+	if response.People[0].AllocatedHours[0] != 40 || response.People[0].AllocatedHours[1] != 0 {
+		t.Fatalf("Ana allocations = %+v", response.People[0].AllocatedHours)
 	}
-	if resp.People[1].WeeklyHours != 0 || resp.People[1].AllocatedHours[1] != 20 {
-		t.Fatalf("Eli = %+v", resp.People[1])
+	if response.People[1].WeeklyHours != 0 || response.People[1].AllocatedHours[1] != 20 {
+		t.Fatalf("Eli = %+v", response.People[1])
 	}
 
-	empty := buildCapacityResponse(start, end, nil, nil)
-	if empty.People == nil || len(empty.People) != 0 {
-		t.Fatalf("expected non-nil empty slice for People, got %#v", empty.People)
+	emptyResponse := buildCapacityResponse(start, end, nil, nil)
+	if emptyResponse.People == nil || len(emptyResponse.People) != 0 {
+		t.Fatalf("expected non-nil empty slice for People, got %#v", emptyResponse.People)
 	}
 }
 
 func TestHandleCapacity_BadRequests(t *testing.T) {
-	s := &server{}
+	srv := &server{}
 
-	urls := []string{
+	invalidURLs := []string{
 		"/api/capacity",
 		"/api/capacity?from=2026-01-05",
 		"/api/capacity?from=bad&to=2026-01-05",
 		"/api/capacity?from=2026-01-12&to=2026-01-05",
 	}
 
-	for _, u := range urls {
-		req := httptest.NewRequest(http.MethodGet, u, nil)
-		rec := httptest.NewRecorder()
-		s.handleCapacity(rec, req)
+	for _, requestURL := range invalidURLs {
+		request := httptest.NewRequest(http.MethodGet, requestURL, nil)
+		recorder := httptest.NewRecorder()
+		srv.handleCapacity(recorder, request)
 
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("%s: status = %d, want 400", u, rec.Code)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status = %d, want 400", requestURL, recorder.Code)
 		}
-		var body map[string]string
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatalf("%s: invalid json: %v", u, err)
+		var errorBody map[string]string
+		if err := json.Unmarshal(recorder.Body.Bytes(), &errorBody); err != nil {
+			t.Fatalf("%s: invalid json: %v", requestURL, err)
 		}
-		if body["error"] == "" {
-			t.Fatalf("%s: expected non-empty error field", u)
+		if errorBody["error"] == "" {
+			t.Fatalf("%s: expected non-empty error field", requestURL)
 		}
 	}
 }
@@ -176,33 +176,33 @@ func TestFetchCapacity_Integration(t *testing.T) {
 			t.Fatalf("parse range: %v", err)
 		}
 
-		resp, err := fetchCapacity(ctx, pool, start, end)
+		response, err := fetchCapacity(ctx, pool, start, end)
 		if err != nil {
 			t.Fatalf("fetchCapacity: %v", err)
 		}
-		if len(resp.People) != 500 {
-			t.Fatalf("len(People) = %d, want 500", len(resp.People))
+		if len(response.People) != 500 {
+			t.Fatalf("len(People) = %d, want 500", len(response.People))
 		}
-		if len(resp.Weeks) != 3 {
-			t.Fatalf("len(Weeks) = %d, want 3", len(resp.Weeks))
-		}
-
-		byID := make(map[int]PersonCapacity, len(resp.People))
-		for _, p := range resp.People {
-			byID[p.ID] = p
+		if len(response.Weeks) != 3 {
+			t.Fatalf("len(Weeks) = %d, want 3", len(response.Weeks))
 		}
 
-		ana := byID[1]
+		peopleByID := make(map[int]PersonCapacity, len(response.People))
+		for _, person := range response.People {
+			peopleByID[person.ID] = person
+		}
+
+		ana := peopleByID[1]
 		if ana.AllocatedHours[0] != 40 || ana.AllocatedHours[1] != 0 || ana.AllocatedHours[2] != 30 {
 			t.Fatalf("Ana allocations = %+v, want [40 0 30]", ana.AllocatedHours)
 		}
 
-		dee := byID[4]
+		dee := peopleByID[4]
 		if dee.AllocatedHours[1] != 45 {
 			t.Fatalf("Dee week 2 = %v, want 45 (over-allocated)", dee.AllocatedHours[1])
 		}
 
-		eli := byID[5]
+		eli := peopleByID[5]
 		if eli.WeeklyHours != 0 || eli.AllocatedHours[1] != 20 {
 			t.Fatalf("Eli = %+v, want weeklyHours=0 and week 2=20", eli)
 		}
@@ -236,23 +236,23 @@ func TestFetchCapacity_Integration(t *testing.T) {
 		}
 
 		start, end, _ := parseCapacityRange("2026-01-05", "2026-01-16")
-		resp, err := fetchCapacity(ctx, tx, start, end)
+		response, err := fetchCapacity(ctx, tx, start, end)
 		if err != nil {
 			t.Fatalf("fetchCapacity: %v", err)
 		}
 
-		var got *PersonCapacity
-		for i := range resp.People {
-			if resp.People[i].ID == personID {
-				got = &resp.People[i]
+		var matchedPerson *PersonCapacity
+		for idx := range response.People {
+			if response.People[idx].ID == personID {
+				matchedPerson = &response.People[idx]
 				break
 			}
 		}
-		if got == nil {
+		if matchedPerson == nil {
 			t.Fatalf("inserted test worker not returned")
 		}
-		if got.AllocatedHours[0] != 4 || got.AllocatedHours[1] != 4 {
-			t.Fatalf("got allocations = %+v, want [4 4]", got.AllocatedHours)
+		if matchedPerson.AllocatedHours[0] != 4 || matchedPerson.AllocatedHours[1] != 4 {
+			t.Fatalf("got allocations = %+v, want [4 4]", matchedPerson.AllocatedHours)
 		}
 	})
 }

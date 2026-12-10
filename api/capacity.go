@@ -94,24 +94,24 @@ type allocationRow struct {
 // handleCapacity serves GET /api/capacity?from=YYYY-MM-DD&to=YYYY-MM-DD.
 // It returns weekly allocated hours and weekly capacity for every person across
 // the Monday-Sunday weeks overlapping the requested date range.
-func (s *server) handleCapacity(w http.ResponseWriter, r *http.Request) {
+func (s *server) handleCapacity(writer http.ResponseWriter, request *http.Request) {
 	startWeek, endWeek, err := parseCapacityRange(
-		r.URL.Query().Get("from"),
-		r.URL.Query().Get("to"),
+		request.URL.Query().Get("from"),
+		request.URL.Query().Get("to"),
 	)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	resp, err := fetchCapacity(r.Context(), s.db, startWeek, endWeek)
+	capacity, err := fetchCapacity(request.Context(), s.db, startWeek, endWeek)
 	if err != nil {
 		log.Printf("fetch capacity: %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load capacity"})
+		writeError(writer, http.StatusInternalServerError, "failed to load capacity")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(writer, http.StatusOK, capacity)
 }
 
 // parseCapacityRange validates from/to query dates and snaps them to the
@@ -121,14 +121,14 @@ func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 		return time.Time{}, time.Time{}, errors.New("from and to query parameters are required (YYYY-MM-DD)")
 	}
 
-	fromDate, err := time.Parse(time.DateOnly, fromRaw)
+	fromDate, err := parseISODate("from", fromRaw)
 	if err != nil {
-		return time.Time{}, time.Time{}, errors.New("from must be a valid YYYY-MM-DD date")
+		return time.Time{}, time.Time{}, err
 	}
 
-	toDate, err := time.Parse(time.DateOnly, toRaw)
+	toDate, err := parseISODate("to", toRaw)
 	if err != nil {
-		return time.Time{}, time.Time{}, errors.New("to must be a valid YYYY-MM-DD date")
+		return time.Time{}, time.Time{}, err
 	}
 
 	if fromDate.After(toDate) {
@@ -138,16 +138,23 @@ func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 	startWeek := mondayOfWeek(fromDate)
 	endWeek := mondayOfWeek(toDate)
 
-	weekCount := weekSpanCount(startWeek, endWeek)
-	if weekCount > maxCapacityWeeks {
+	if weekSpanCount(startWeek, endWeek) > maxCapacityWeeks {
 		return time.Time{}, time.Time{}, fmt.Errorf("date range exceeds maximum of %d weeks", maxCapacityWeeks)
 	}
 
 	return startWeek, endWeek, nil
 }
 
-func mondayOfWeek(d time.Time) time.Time {
-	utcDate := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+func parseISODate(fieldName, raw string) (time.Time, error) {
+	parsed, err := time.Parse(time.DateOnly, raw)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s must be a valid YYYY-MM-DD date", fieldName)
+	}
+	return parsed, nil
+}
+
+func mondayOfWeek(date time.Time) time.Time {
+	utcDate := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
 	// Map Go's Sunday=0..Saturday=6 into Monday=0..Sunday=6.
 	offsetFromMonday := (int(utcDate.Weekday()) + sundayDayOffset) % daysPerWeek
 	return utcDate.AddDate(0, 0, -offsetFromMonday)
@@ -163,12 +170,12 @@ func fetchCapacity(ctx context.Context, db dbQuerier, startWeek, endWeek time.Ti
 		return CapacityResponse{}, err
 	}
 
-	allocs, err := queryWeeklyAllocations(ctx, db, startWeek, endWeek)
+	allocations, err := queryWeeklyAllocations(ctx, db, startWeek, endWeek)
 	if err != nil {
 		return CapacityResponse{}, err
 	}
 
-	return buildCapacityResponse(startWeek, endWeek, people, allocs), nil
+	return buildCapacityResponse(startWeek, endWeek, people, allocations), nil
 }
 
 func queryPeople(ctx context.Context, db dbQuerier) ([]personRow, error) {
@@ -180,11 +187,11 @@ func queryPeople(ctx context.Context, db dbQuerier) ([]personRow, error) {
 
 	var people []personRow
 	for rows.Next() {
-		var p personRow
-		if err := rows.Scan(&p.id, &p.name, &p.weeklyHours); err != nil {
+		var person personRow
+		if err := rows.Scan(&person.id, &person.name, &person.weeklyHours); err != nil {
 			return nil, fmt.Errorf("scan person: %w", err)
 		}
-		people = append(people, p)
+		people = append(people, person)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate people: %w", err)
@@ -206,22 +213,27 @@ func queryWeeklyAllocations(ctx context.Context, db dbQuerier, startWeek, endWee
 	}
 	defer rows.Close()
 
-	var allocs []allocationRow
+	var allocations []allocationRow
 	for rows.Next() {
-		var a allocationRow
-		if err := rows.Scan(&a.personID, &a.weekStart, &a.allocatedHours); err != nil {
+		var allocation allocationRow
+		if err := rows.Scan(&allocation.personID, &allocation.weekStart, &allocation.allocatedHours); err != nil {
 			return nil, fmt.Errorf("scan weekly allocation: %w", err)
 		}
-		allocs = append(allocs, a)
+		allocations = append(allocations, allocation)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate weekly allocations: %w", err)
 	}
 
-	return allocs, nil
+	return allocations, nil
 }
 
-func buildCapacityResponse(startWeek, endWeek time.Time, people []personRow, allocs []allocationRow) CapacityResponse {
+func buildCapacityResponse(
+	startWeek time.Time,
+	endWeek time.Time,
+	people []personRow,
+	allocations []allocationRow,
+) CapacityResponse {
 	weekCount := weekSpanCount(startWeek, endWeek)
 	if weekCount <= 0 {
 		return CapacityResponse{
@@ -230,47 +242,72 @@ func buildCapacityResponse(startWeek, endWeek time.Time, people []personRow, all
 		}
 	}
 
-	weeks := make([]WeekSummary, weekCount)
-	weekIndex := make(map[string]int, weekCount)
-	for i := 0; i < weekCount; i++ {
-		ws := startWeek.AddDate(0, 0, i*daysPerWeek)
-		we := ws.AddDate(0, 0, sundayDayOffset)
-		key := ws.Format(time.DateOnly)
-		weeks[i] = WeekSummary{
-			Start: key,
-			End:   we.Format(time.DateOnly),
-		}
-		weekIndex[key] = i
-	}
-
-	personRows := make([]PersonCapacity, len(people))
-	personIndex := make(map[int]int, len(people))
-	for i, p := range people {
-		personRows[i] = PersonCapacity{
-			ID:             p.id,
-			Name:           p.name,
-			WeeklyHours:    p.weeklyHours,
-			AllocatedHours: make([]float64, weekCount),
-		}
-		personIndex[p.id] = i
-	}
-
-	for _, a := range allocs {
-		pi, ok := personIndex[a.personID]
-		if !ok {
-			continue
-		}
-		wi, ok := weekIndex[a.weekStart.UTC().Format(time.DateOnly)]
-		if !ok {
-			continue
-		}
-		personRows[pi].AllocatedHours[wi] = a.allocatedHours
-	}
+	weeks, weekIndexByStart := buildWeekSummaries(startWeek, weekCount)
+	personRows, personIndexByID := buildPersonCapacities(people, weekCount)
+	assignWeeklyAllocations(personRows, personIndexByID, weekIndexByStart, allocations)
 
 	return CapacityResponse{
 		From:   weeks[0].Start,
 		To:     weeks[len(weeks)-1].End,
 		Weeks:  weeks,
 		People: personRows,
+	}
+}
+
+func buildWeekSummaries(startWeek time.Time, weekCount int) ([]WeekSummary, map[string]int) {
+	weeks := make([]WeekSummary, weekCount)
+	weekIndexByStart := make(map[string]int, weekCount)
+
+	for weekOffset := range weekCount {
+		weekStart := startWeek.AddDate(0, 0, weekOffset*daysPerWeek)
+		weekEnd := weekStart.AddDate(0, 0, sundayDayOffset)
+		startDateKey := weekStart.Format(time.DateOnly)
+
+		weeks[weekOffset] = WeekSummary{
+			Start: startDateKey,
+			End:   weekEnd.Format(time.DateOnly),
+		}
+		weekIndexByStart[startDateKey] = weekOffset
+	}
+
+	return weeks, weekIndexByStart
+}
+
+func buildPersonCapacities(people []personRow, weekCount int) ([]PersonCapacity, map[int]int) {
+	personRows := make([]PersonCapacity, len(people))
+	personIndexByID := make(map[int]int, len(people))
+
+	for personOffset, person := range people {
+		personRows[personOffset] = PersonCapacity{
+			ID:             person.id,
+			Name:           person.name,
+			WeeklyHours:    person.weeklyHours,
+			AllocatedHours: make([]float64, weekCount),
+		}
+		personIndexByID[person.id] = personOffset
+	}
+
+	return personRows, personIndexByID
+}
+
+func assignWeeklyAllocations(
+	personRows []PersonCapacity,
+	personIndexByID map[int]int,
+	weekIndexByStart map[string]int,
+	allocations []allocationRow,
+) {
+	for _, allocation := range allocations {
+		personPos, hasPerson := personIndexByID[allocation.personID]
+		if !hasPerson {
+			continue
+		}
+
+		weekStartKey := allocation.weekStart.UTC().Format(time.DateOnly)
+		weekPos, hasWeek := weekIndexByStart[weekStartKey]
+		if !hasWeek {
+			continue
+		}
+
+		personRows[personPos].AllocatedHours[weekPos] = allocation.allocatedHours
 	}
 }
