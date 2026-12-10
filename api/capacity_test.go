@@ -116,10 +116,10 @@ func TestBuildCapacityResponse(t *testing.T) {
 	if len(resp.People) != 2 {
 		t.Fatalf("len(People) = %d, want 2", len(resp.People))
 	}
-	if resp.People[0].Weeks[0].AllocatedHours != 40 || resp.People[0].Weeks[1].AllocatedHours != 0 {
-		t.Fatalf("Ana weeks = %+v", resp.People[0].Weeks)
+	if resp.People[0].AllocatedHours[0] != 40 || resp.People[0].AllocatedHours[1] != 0 {
+		t.Fatalf("Ana allocations = %+v", resp.People[0].AllocatedHours)
 	}
-	if resp.People[1].WeeklyHours != 0 || resp.People[1].Weeks[1].AllocatedHours != 20 {
+	if resp.People[1].WeeklyHours != 0 || resp.People[1].AllocatedHours[1] != 20 {
 		t.Fatalf("Eli = %+v", resp.People[1])
 	}
 
@@ -193,17 +193,17 @@ func TestFetchCapacity_Integration(t *testing.T) {
 		}
 
 		ana := byID[1]
-		if ana.Weeks[0].AllocatedHours != 40 || ana.Weeks[1].AllocatedHours != 0 || ana.Weeks[2].AllocatedHours != 30 {
-			t.Fatalf("Ana allocations = %+v, want [40 0 30]", ana.Weeks)
+		if ana.AllocatedHours[0] != 40 || ana.AllocatedHours[1] != 0 || ana.AllocatedHours[2] != 30 {
+			t.Fatalf("Ana allocations = %+v, want [40 0 30]", ana.AllocatedHours)
 		}
 
 		dee := byID[4]
-		if dee.Weeks[1].AllocatedHours != 45 {
-			t.Fatalf("Dee week 2 = %v, want 45 (over-allocated)", dee.Weeks[1].AllocatedHours)
+		if dee.AllocatedHours[1] != 45 {
+			t.Fatalf("Dee week 2 = %v, want 45 (over-allocated)", dee.AllocatedHours[1])
 		}
 
 		eli := byID[5]
-		if eli.WeeklyHours != 0 || eli.Weeks[1].AllocatedHours != 20 {
+		if eli.WeeklyHours != 0 || eli.AllocatedHours[1] != 20 {
 			t.Fatalf("Eli = %+v, want weeklyHours=0 and week 2=20", eli)
 		}
 	})
@@ -225,10 +225,12 @@ func TestFetchCapacity_Integration(t *testing.T) {
 		}
 
 		// Fri 2026-01-09 through Mon 2026-01-12 at 4h/day: 1 weekday in week 1, 1 weekday in week 2 (Sat/Sun excluded).
+		// Also insert a weekend-only row and an inverted-date row (start > end) to verify neither corrupts totals.
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO assignments (person_id, project_id, start_date, end_date, hours_per_day)
 			VALUES ($1, $2, '2026-01-09', '2026-01-12', 4),
-			       ($1, $2, '2026-01-10', '2026-01-11', 8)
+			       ($1, $2, '2026-01-10', '2026-01-11', 8),
+			       ($1, $2, '2026-01-09', '2026-01-05', 8)
 		`, personID, projectID); err != nil {
 			t.Fatalf("insert assignments: %v", err)
 		}
@@ -249,8 +251,8 @@ func TestFetchCapacity_Integration(t *testing.T) {
 		if got == nil {
 			t.Fatalf("inserted test worker not returned")
 		}
-		if got.Weeks[0].AllocatedHours != 4 || got.Weeks[1].AllocatedHours != 4 {
-			t.Fatalf("got allocations = %+v, want [4 4]", got.Weeks)
+		if got.AllocatedHours[0] != 4 || got.AllocatedHours[1] != 4 {
+			t.Fatalf("got allocations = %+v, want [4 4]", got.AllocatedHours)
 		}
 	})
 }

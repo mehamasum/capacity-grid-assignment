@@ -26,6 +26,7 @@ ORDER BY id
 
 // weeklyAllocationsQuery sums allocated hours per person per ISO week (Monday-Sunday),
 // counting only overlapping weekdays (week_start through week_start + 4, Mon-Fri).
+// Both a.start_date <= a.end_date and GREATEST(0, ...) prevent inverted rows from subtracting hours.
 const weeklyAllocationsQuery = `
 WITH weeks AS (
   SELECT gs::date AS week_start
@@ -37,7 +38,7 @@ SELECT
   ROUND(
     SUM(
       a.hours_per_day *
-      (LEAST(a.end_date, (w.week_start + 4)) - GREATEST(a.start_date, w.week_start) + 1)
+      GREATEST(0, LEAST(a.end_date, (w.week_start + 4)) - GREATEST(a.start_date, w.week_start) + 1)
     ),
     4
   )::double precision AS allocated_hours
@@ -45,6 +46,7 @@ FROM weeks w
 JOIN assignments a
   ON a.start_date <= (w.week_start + 4)
  AND a.end_date >= w.week_start
+ AND a.start_date <= a.end_date
 WHERE a.start_date <= ($2::date + 4)
   AND a.end_date >= $1::date
 GROUP BY a.person_id, w.week_start
@@ -68,17 +70,13 @@ type WeekSummary struct {
 	End   string `json:"end"`
 }
 
-// PersonCapacity holds a person's weekly capacity and aligned weekly allocations.
+// PersonCapacity holds a person's weekly capacity and weekly allocated hours,
+// indexed identically to CapacityResponse.Weeks.
 type PersonCapacity struct {
-	ID          int              `json:"id"`
-	Name        string           `json:"name"`
-	WeeklyHours float64          `json:"weeklyHours"`
-	Weeks       []WeekAllocation `json:"weeks"`
-}
-
-// WeekAllocation holds a person's total allocated hours for one week column.
-type WeekAllocation struct {
-	AllocatedHours float64 `json:"allocatedHours"`
+	ID             int       `json:"id"`
+	Name           string    `json:"name"`
+	WeeklyHours    float64   `json:"weeklyHours"`
+	AllocatedHours []float64 `json:"allocatedHours"`
 }
 
 type personRow struct {
@@ -249,10 +247,10 @@ func buildCapacityResponse(startWeek, endWeek time.Time, people []personRow, all
 	personIndex := make(map[int]int, len(people))
 	for i, p := range people {
 		personRows[i] = PersonCapacity{
-			ID:          p.id,
-			Name:        p.name,
-			WeeklyHours: p.weeklyHours,
-			Weeks:       make([]WeekAllocation, weekCount),
+			ID:             p.id,
+			Name:           p.name,
+			WeeklyHours:    p.weeklyHours,
+			AllocatedHours: make([]float64, weekCount),
 		}
 		personIndex[p.id] = i
 	}
@@ -266,7 +264,7 @@ func buildCapacityResponse(startWeek, endWeek time.Time, people []personRow, all
 		if !ok {
 			continue
 		}
-		personRows[pi].Weeks[wi].AllocatedHours = a.allocatedHours
+		personRows[pi].AllocatedHours[wi] = a.allocatedHours
 	}
 
 	return CapacityResponse{
