@@ -1,17 +1,34 @@
+import { useState } from 'react'
+import { Box, Container, CssBaseline, ThemeProvider, Typography, createTheme } from '@mui/material'
 import { CapacityGrid } from './CapacityGrid'
 
-// The range the grid loads. Widen it if you want to see more.
-const FROM = '2025-12-29'
-const TO = '2026-01-16'
+// The default range the grid loads. Widen or shift it from the UI toolbar.
+const INITIAL_FROM = '2025-12-29'
+const INITIAL_TO = '2026-01-16'
+
+const theme = createTheme()
 
 export function App() {
+  const [range, setRange] = useState({ from: INITIAL_FROM, to: INITIAL_TO })
+
   return (
-    <main>
-      <h1>Team capacity</h1>
-      <p className="range">
-        {FROM} to {TO}
-      </p>
-      <CapacityGrid from={FROM} to={TO} />
-    </main>
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <Container maxWidth="xl" sx={{ py: 4 }}>
+        <Box sx={{ mb: 2 }}>
+          <Typography variant="h5" component="h1" sx={{ fontWeight: 700 }}>
+            Team capacity
+          </Typography>
+          <Typography variant="body2" color="text.secondary" className="range">
+            {range.from} to {range.to}
+          </Typography>
+        </Box>
+        <CapacityGrid
+          from={range.from}
+          to={range.to}
+          onRangeChange={(from, to) => setRange({ from, to })}
+        />
+      </Container>
+    </ThemeProvider>
   )
 }
