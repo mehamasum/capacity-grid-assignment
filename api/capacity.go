@@ -11,7 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const maxCapacityWeeks = 105
+const (
+	// maxCapacityWeeks caps a single query at roughly two years of weekly columns.
+	maxCapacityWeeks = 105
+	daysPerWeek      = 7
+	sundayDayOffset  = 6
+)
 
 const listPeopleQuery = `
 SELECT id, name, weekly_hours::double precision
@@ -19,6 +24,8 @@ FROM people
 ORDER BY id
 `
 
+// weeklyAllocationsQuery sums allocated hours per person per ISO week (Monday-Sunday),
+// counting only overlapping weekdays (week_start through week_start + 4, Mon-Fri).
 const weeklyAllocationsQuery = `
 WITH weeks AS (
   SELECT gs::date AS week_start
@@ -47,6 +54,7 @@ type dbQuerier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+// CapacityResponse is the JSON payload returned by GET /api/capacity.
 type CapacityResponse struct {
 	From   string           `json:"from"`
 	To     string           `json:"to"`
@@ -54,11 +62,13 @@ type CapacityResponse struct {
 	People []PersonCapacity `json:"people"`
 }
 
+// WeekSummary describes a single Monday-Sunday column in the capacity grid.
 type WeekSummary struct {
 	Start string `json:"start"`
 	End   string `json:"end"`
 }
 
+// PersonCapacity holds a person's weekly capacity and aligned weekly allocations.
 type PersonCapacity struct {
 	ID          int              `json:"id"`
 	Name        string           `json:"name"`
@@ -66,6 +76,7 @@ type PersonCapacity struct {
 	Weeks       []WeekAllocation `json:"weeks"`
 }
 
+// WeekAllocation holds a person's total allocated hours for one week column.
 type WeekAllocation struct {
 	AllocatedHours float64 `json:"allocatedHours"`
 }
@@ -105,6 +116,8 @@ func (s *server) handleCapacity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// parseCapacityRange validates from/to query dates and snaps them to the
+// Monday-start dates of the first and last weeks covering [from, to].
 func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 	if fromRaw == "" || toRaw == "" {
 		return time.Time{}, time.Time{}, errors.New("from and to query parameters are required (YYYY-MM-DD)")
@@ -127,7 +140,7 @@ func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 	startWeek := mondayOfWeek(fromDate)
 	endWeek := mondayOfWeek(toDate)
 
-	weekCount := int(endWeek.Sub(startWeek)/(7*24*time.Hour)) + 1
+	weekCount := weekSpanCount(startWeek, endWeek)
 	if weekCount > maxCapacityWeeks {
 		return time.Time{}, time.Time{}, fmt.Errorf("date range exceeds maximum of %d weeks", maxCapacityWeeks)
 	}
@@ -136,9 +149,14 @@ func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 }
 
 func mondayOfWeek(d time.Time) time.Time {
-	d = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
-	offset := (int(d.Weekday()) + 6) % 7
-	return d.AddDate(0, 0, -offset)
+	utcDate := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+	// Map Go's Sunday=0..Saturday=6 into Monday=0..Sunday=6.
+	offsetFromMonday := (int(utcDate.Weekday()) + sundayDayOffset) % daysPerWeek
+	return utcDate.AddDate(0, 0, -offsetFromMonday)
+}
+
+func weekSpanCount(startWeek, endWeek time.Time) int {
+	return int(endWeek.Sub(startWeek)/(daysPerWeek*24*time.Hour)) + 1
 }
 
 func fetchCapacity(ctx context.Context, db dbQuerier, startWeek, endWeek time.Time) (CapacityResponse, error) {
@@ -178,6 +196,7 @@ func queryPeople(ctx context.Context, db dbQuerier) ([]personRow, error) {
 }
 
 func queryWeeklyAllocations(ctx context.Context, db dbQuerier, startWeek, endWeek time.Time) ([]allocationRow, error) {
+	// Pass YYYY-MM-DD strings so Postgres date casts never depend on session TimeZone.
 	rows, err := db.Query(
 		ctx,
 		weeklyAllocationsQuery,
@@ -205,13 +224,19 @@ func queryWeeklyAllocations(ctx context.Context, db dbQuerier, startWeek, endWee
 }
 
 func buildCapacityResponse(startWeek, endWeek time.Time, people []personRow, allocs []allocationRow) CapacityResponse {
-	weekCount := int(endWeek.Sub(startWeek)/(7*24*time.Hour)) + 1
+	weekCount := weekSpanCount(startWeek, endWeek)
+	if weekCount <= 0 {
+		return CapacityResponse{
+			Weeks:  []WeekSummary{},
+			People: []PersonCapacity{},
+		}
+	}
+
 	weeks := make([]WeekSummary, weekCount)
 	weekIndex := make(map[string]int, weekCount)
-
 	for i := 0; i < weekCount; i++ {
-		ws := startWeek.AddDate(0, 0, i*7)
-		we := ws.AddDate(0, 0, 6)
+		ws := startWeek.AddDate(0, 0, i*daysPerWeek)
+		we := ws.AddDate(0, 0, sundayDayOffset)
 		key := ws.Format(time.DateOnly)
 		weeks[i] = WeekSummary{
 			Start: key,
