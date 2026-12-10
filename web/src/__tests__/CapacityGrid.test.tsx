@@ -189,4 +189,52 @@ describe('CapacityGrid', () => {
       screen.getByRole('button', { name: /edit weekly hours for ana ferreira/i }),
     ).toHaveFocus()
   })
+
+  it('preserves a completed PATCH when an overlapping GET resolves afterward', async () => {
+    let resolvePatch!: (value: Response) => void
+    let resolveNextGet!: (value: Response) => void
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(SAMPLE_CAPACITY))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolvePatch = resolve
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveNextGet = resolve
+          }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CapacityGrid from="2025-12-29" to="2026-01-16" />)
+    await screen.findByText('Ana Ferreira')
+
+    fireEvent.click(screen.getByRole('button', { name: /edit weekly hours for ana ferreira/i }))
+    fireEvent.change(screen.getByLabelText('Weekly hours for Ana Ferreira'), {
+      target: { value: '35' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+
+    // Navigate while PATCH is still in flight, then resolve PATCH before the stale GET.
+    fireEvent.click(screen.getByRole('button', { name: /next week/i }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+
+    resolvePatch(jsonResponse({ id: 1, name: 'Ana Ferreira', weeklyHours: 35 }))
+    await waitFor(() => {
+      const anaRow = screen.getByText('Ana Ferreira').closest('tr')!
+      expect(within(anaRow).getAllByRole('cell')[0]).toHaveTextContent('40h / 35h')
+    })
+
+    // Resolve the overlapping GET with stale weeklyHours=40; UI must still reflect 35h.
+    resolveNextGet(jsonResponse(SAMPLE_CAPACITY))
+    await waitFor(() => {
+      const anaRow = screen.getByText('Ana Ferreira').closest('tr')!
+      expect(within(anaRow).getAllByRole('cell')[0]).toHaveTextContent('40h / 35h')
+    })
+  })
 })

@@ -3,6 +3,7 @@ import {
   formatHours,
   formatWeekRangeLabel,
   getCellCapacityStatus,
+  parseIsoDateUtc,
   shiftIsoDate,
 } from '../dateUtils'
 
@@ -10,6 +11,11 @@ describe('dateUtils', () => {
   it('shifts ISO dates across month and year boundaries without timezone drift', () => {
     expect(shiftIsoDate('2025-12-29', 7)).toBe('2026-01-05')
     expect(shiftIsoDate('2026-01-05', -7)).toBe('2025-12-29')
+  })
+
+  it('rejects impossible calendar dates and avoids 2-digit year 1900s coercion', () => {
+    expect(() => parseIsoDateUtc('2026-02-30')).toThrow()
+    expect(parseIsoDateUtc('0002-01-01').getUTCFullYear()).toBe(2)
   })
 
   it('formats week labels across same-month and cross-month spans', () => {

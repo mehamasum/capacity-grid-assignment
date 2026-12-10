@@ -75,11 +75,12 @@ func (s *server) handleUpdatePerson(writer http.ResponseWriter, request *http.Re
 }
 
 func parsePersonID(rawID string) (int, error) {
-	personID, err := strconv.Atoi(rawID)
+	// people.id is Postgres serial (signed 32-bit int), so reject > int32 max as 400.
+	personID, err := strconv.ParseInt(rawID, 10, 32)
 	if err != nil || personID <= 0 {
 		return 0, errors.New("person id must be a positive integer")
 	}
-	return personID, nil
+	return int(personID), nil
 }
 
 func parseUpdatePersonBody(body io.Reader) (float64, error) {

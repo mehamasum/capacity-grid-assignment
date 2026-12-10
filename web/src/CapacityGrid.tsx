@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -60,6 +60,8 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
   const [editingPersonId, setEditingPersonId] = useState<number | null>(null)
   const [savingPersonId, setSavingPersonId] = useState<number | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const patchSeqRef = useRef(0)
+  const patchOverridesRef = useRef(new Map<number, { weeklyHours: number; patchSeq: number }>())
 
   useEffect(() => {
     setActiveRange({ from, to })
@@ -82,12 +84,33 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
 
   useEffect(() => {
     const controller = new AbortController()
+    const fetchStartPatchSeq = patchSeqRef.current
     setLoading(true)
     setLoadError(null)
 
     fetchCapacity(activeRange.from, activeRange.to, controller.signal)
       .then((response) => {
-        setData(response)
+        // Re-apply any PATCH that committed while this GET was already in flight so
+        // navigating weeks mid-save cannot overwrite newer capacity with a stale snapshot.
+        const newerOverrides = new Map<number, number>()
+        for (const [id, entry] of patchOverridesRef.current.entries()) {
+          if (entry.patchSeq > fetchStartPatchSeq) {
+            newerOverrides.set(id, entry.weeklyHours)
+          }
+        }
+        const reconciled =
+          newerOverrides.size === 0
+            ? response
+            : {
+                ...response,
+                people: response.people.map((person) => {
+                  const patchedHours = newerOverrides.get(person.id)
+                  return patchedHours !== undefined
+                    ? { ...person, weeklyHours: patchedHours }
+                    : person
+                }),
+              }
+        setData(reconciled)
         setLoading(false)
       })
       .catch((error: unknown) => {
@@ -141,6 +164,11 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
 
     try {
       const updated = await updatePersonWeeklyHours(personId, weeklyHours)
+      patchSeqRef.current += 1
+      patchOverridesRef.current.set(updated.id, {
+        weeklyHours: updated.weeklyHours,
+        patchSeq: patchSeqRef.current,
+      })
       // Patch local row state from the authoritative PATCH response rather than
       // refetching all 500+ rows; allocations do not depend on weeklyHours.
       setData((current) => {

@@ -18,7 +18,7 @@ func TestParsePersonID(t *testing.T) {
 		t.Fatalf("parsePersonID(\"42\") = (%d, %v), want (42, nil)", personID, err)
 	}
 
-	for _, rawID := range []string{"", "0", "-1", "abc", "1.5"} {
+	for _, rawID := range []string{"", "0", "-1", "abc", "1.5", "2147483648", "9999999999"} {
 		if _, err := parsePersonID(rawID); err == nil {
 			t.Fatalf("parsePersonID(%q) expected error, got nil", rawID)
 		}
