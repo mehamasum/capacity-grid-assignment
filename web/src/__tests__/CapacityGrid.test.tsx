@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CapacityGrid } from '../CapacityGrid'
 import type { CapacityResponse } from '../types'
@@ -321,5 +321,61 @@ describe('CapacityGrid', () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(4)
     })
+  })
+
+  it('debounces rapid search input before querying the server', async () => {
+    const pagedResponse: CapacityResponse = {
+      ...SAMPLE_CAPACITY,
+      totalPeople: 500,
+      filteredPeople: 500,
+      overAllocatedPeople: 41,
+    }
+    const searchResponse: CapacityResponse = {
+      ...SAMPLE_CAPACITY,
+      totalPeople: 500,
+      filteredPeople: 1,
+      overAllocatedPeople: 41,
+      people: [SAMPLE_CAPACITY.people[0]],
+    }
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(pagedResponse))
+      .mockResolvedValueOnce(jsonResponse(searchResponse))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CapacityGrid from="2025-12-29" to="2026-01-16" />)
+    await screen.findByText('Ana Ferreira')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    vi.useFakeTimers()
+    try {
+      const searchInput = screen.getByLabelText('Filter people')
+      fireEvent.change(searchInput, { target: { value: 'A' } })
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
+      fireEvent.change(searchInput, { target: { value: 'An' } })
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
+      fireEvent.change(searchInput, { target: { value: 'Ana' } })
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      await act(async () => {
+        vi.advanceTimersByTime(250)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/capacity?from=2025-12-29&to=2026-01-16&q=Ana&limit=25&offset=0',
+      expect.any(Object),
+    )
   })
 })

@@ -22,7 +22,7 @@ import type { CapacityResponse } from './types'
 
 const WEEK_STEP_DAYS = 7
 const DEFAULT_ROWS_PER_PAGE = 25
-const SEARCH_DEBOUNCE_MS = 150
+const SEARCH_DEBOUNCE_MS = 250
 
 type PatchOverride = {
   weeklyHours: number
@@ -124,9 +124,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
   }, [from, to])
 
   useEffect(() => {
-    if (!isServerPaginated) {
-      setDebouncedQuery(searchQuery)
-      setPage(0)
+    if (searchQuery === debouncedQuery) {
       return
     }
     const timer = window.setTimeout(() => {
@@ -134,7 +132,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       setPage(0)
     }, SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [searchQuery, isServerPaginated])
+  }, [searchQuery, debouncedQuery])
 
   useEffect(() => {
     if (!isServerPaginated) {
@@ -309,7 +307,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     if (!data) return []
     if (isServerPaginated) return data.people
 
-    const normalizedQuery = searchQuery.trim().toLowerCase()
+    const normalizedQuery = debouncedQuery.trim().toLowerCase()
     return data.people.filter((person) => {
       if (normalizedQuery && !person.name.toLowerCase().includes(normalizedQuery)) {
         return false
@@ -319,7 +317,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       }
       return true
     })
-  }, [data, isServerPaginated, searchQuery, overAllocatedOnly, overAllocatedIds])
+  }, [data, isServerPaginated, debouncedQuery, overAllocatedOnly, overAllocatedIds])
 
   const paginatedPeople = useMemo(() => {
     if (isServerPaginated) return filteredPeople
