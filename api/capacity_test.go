@@ -255,4 +255,59 @@ func TestFetchCapacity_Integration(t *testing.T) {
 			t.Fatalf("got allocations = %+v, want [4 4]", matchedPerson.AllocatedHours)
 		}
 	})
+
+	t.Run("range-spanning multi-project sum and unallocated person", func(t *testing.T) {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatalf("begin tx: %v", err)
+		}
+		defer tx.Rollback(ctx)
+
+		var busyPersonID int
+		if err := tx.QueryRow(ctx, `INSERT INTO people (name, weekly_hours) VALUES ('Busy Worker', 40) RETURNING id`).Scan(&busyPersonID); err != nil {
+			t.Fatalf("insert busy person: %v", err)
+		}
+		var idlePersonID int
+		if err := tx.QueryRow(ctx, `INSERT INTO people (name, weekly_hours) VALUES ('Idle Worker', 32) RETURNING id`).Scan(&idlePersonID); err != nil {
+			t.Fatalf("insert idle person: %v", err)
+		}
+		var projectAID, projectBID int
+		if err := tx.QueryRow(ctx, `INSERT INTO projects (name) VALUES ('Project A') RETURNING id`).Scan(&projectAID); err != nil {
+			t.Fatalf("insert project A: %v", err)
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO projects (name) VALUES ('Project B') RETURNING id`).Scan(&projectBID); err != nil {
+			t.Fatalf("insert project B: %v", err)
+		}
+
+		// Project A spans before and after the queried window (Dec 22 - Jan 23 at 2.5h/day = 12.5h/week).
+		// Project B adds Mon-Wed of week 2 (Jan 5 - Jan 7 at 3.5h/day = 10.5h).
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO assignments (person_id, project_id, start_date, end_date, hours_per_day)
+			VALUES ($1, $2, '2025-12-22', '2026-01-23', 2.5),
+			       ($1, $3, '2026-01-05', '2026-01-07', 3.5)
+		`, busyPersonID, projectAID, projectBID); err != nil {
+			t.Fatalf("insert assignments: %v", err)
+		}
+
+		start, end, _ := parseCapacityRange("2025-12-29", "2026-01-11")
+		response, err := fetchCapacity(ctx, tx, start, end)
+		if err != nil {
+			t.Fatalf("fetchCapacity: %v", err)
+		}
+
+		peopleByID := make(map[int]PersonCapacity, len(response.People))
+		for _, person := range response.People {
+			peopleByID[person.ID] = person
+		}
+
+		busy := peopleByID[busyPersonID]
+		if busy.AllocatedHours[0] != 12.5 || busy.AllocatedHours[1] != 23 {
+			t.Fatalf("busy allocations = %+v, want [12.5 23]", busy.AllocatedHours)
+		}
+
+		idle := peopleByID[idlePersonID]
+		if idle.AllocatedHours[0] != 0 || idle.AllocatedHours[1] != 0 {
+			t.Fatalf("idle allocations = %+v, want [0 0]", idle.AllocatedHours)
+		}
+	})
 }
