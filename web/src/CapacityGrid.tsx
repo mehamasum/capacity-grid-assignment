@@ -17,6 +17,7 @@ import {
 import { ApiError, fetchCapacity, updatePersonWeeklyHours } from './api'
 import { CapacityToolbar } from './CapacityToolbar'
 import { formatWeekRangeLabel, shiftIsoDate } from './dateUtils'
+import { useTranslation } from './i18n'
 import { PersonRow } from './PersonRow'
 import type { CapacityResponse } from './types'
 
@@ -72,6 +73,7 @@ function reconcilePatchedCapacity(
 }
 
 export function CapacityGrid({ from, to, onRangeChange }: Props) {
+  const { locale, t } = useTranslation()
   const initialRangeRef = useRef({ from, to })
   const [activeRange, setActiveRange] = useState({ from, to })
   const [draftFrom, setDraftFrom] = useState(from)
@@ -192,13 +194,13 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
         if (error instanceof DOMException && error.name === 'AbortError') {
           return
         }
-        const message = error instanceof Error ? error.message : 'Failed to load capacity'
+        const message = error instanceof Error ? error.message : t('api.loadFailed')
         setLoadError(message)
         setLoading(false)
       })
 
     return () => controller.abort()
-  }, [activeRange.from, activeRange.to, reloadToken, serverQuery])
+  }, [activeRange.from, activeRange.to, reloadToken, serverQuery, t])
 
   const handleShiftWeeks = (deltaWeeks: number) => {
     const deltaDays = deltaWeeks * WEEK_STEP_DAYS
@@ -221,11 +223,11 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     setDraftTo(nextTo)
 
     if (!nextFrom || !nextTo) {
-      setRangeError('Select both start and end dates.')
+      setRangeError(t('range.missingDates'))
       return
     }
     if (nextFrom > nextTo) {
-      setRangeError('Start date must be on or before end date.')
+      setRangeError(t('range.invalidOrder'))
       return
     }
     commitRange(nextFrom, nextTo)
@@ -284,13 +286,13 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       })
       setEditingPersonId(null)
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to update weekly hours'
+      const message = error instanceof Error ? error.message : t('api.updateFailed')
       setSaveError(message)
       setSaveConflict(error instanceof ApiError && error.status === 409)
     } finally {
       setSavingPersonId(null)
     }
-  }, [])
+  }, [t])
 
   const overAllocatedIds = useMemo(() => {
     const ids = new Set<number>()
@@ -382,7 +384,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
               size="small"
               onClick={() => setReloadToken((count) => count + 1)}
             >
-              Retry
+              {t('grid.retry')}
             </Button>
           }
         >
@@ -400,24 +402,24 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
         >
           <CircularProgress size={20} aria-hidden="true" />
           <Typography variant="body2" color="text.secondary">
-            Loading capacity…
+            {t('grid.loading')}
           </Typography>
         </Stack>
       ) : data && paginatedPeople.length === 0 ? (
         <Paper variant="outlined" sx={{ p: 3 }}>
           <Typography variant="body2" color="text.secondary">
-            No people match the current filter.
+            {t('grid.empty')}
           </Typography>
         </Paper>
       ) : data ? (
         <Paper variant="outlined">
           <TableContainer
             tabIndex={0}
-            aria-label="Team capacity table"
+            aria-label={t('grid.tableContainerLabel')}
             aria-busy={loading}
             sx={{ maxHeight: '70vh', opacity: loading ? 0.65 : 1 }}
           >
-            <Table size="small" stickyHeader aria-label="Team capacity grid">
+            <Table size="small" stickyHeader aria-label={t('grid.tableLabel')}>
               <TableHead>
                 <TableRow>
                   <TableCell
@@ -434,7 +436,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
                     }}
                   >
                     <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                      Person
+                      {t('grid.personColumn')}
                     </Typography>
                   </TableCell>
                   {data.weeks.map((week) => (
@@ -445,7 +447,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
                       sx={{ whiteSpace: 'nowrap' }}
                     >
                       <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        {formatWeekRangeLabel(week.start, week.end)}
+                        {formatWeekRangeLabel(week.start, week.end, locale)}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                         {week.start}

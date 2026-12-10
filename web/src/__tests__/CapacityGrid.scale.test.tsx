@@ -71,7 +71,7 @@ describe('CapacityGrid scale', () => {
 
     // Pagination caps rendered DOM rows to 25 while tracking all 3,000 people and 300 over-allocated.
     expect(screen.getByText(/Showing 104 weeks/i)).toHaveTextContent(
-      '3000 of 3000 people · 300 over-allocated',
+      '3,000 of 3,000 people · 300 over-allocated',
     )
     expect(screen.queryByText('Scale Person 26')).not.toBeInTheDocument()
 

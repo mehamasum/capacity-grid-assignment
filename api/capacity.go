@@ -111,13 +111,13 @@ func (s *server) handleCapacity(writer http.ResponseWriter, request *http.Reques
 	query := request.URL.Query()
 	startWeek, endWeek, err := parseCapacityRange(query.Get("from"), query.Get("to"))
 	if err != nil {
-		writeError(writer, http.StatusBadRequest, err.Error())
+		writeLocalizedError(writer, request, http.StatusBadRequest, err)
 		return
 	}
 
 	filter, err := parseCapacityFilter(query)
 	if err != nil {
-		writeError(writer, http.StatusBadRequest, err.Error())
+		writeLocalizedError(writer, request, http.StatusBadRequest, err)
 		return
 	}
 
@@ -127,10 +127,11 @@ func (s *server) handleCapacity(writer http.ResponseWriter, request *http.Reques
 			return
 		}
 		log.Printf("fetch capacity: %v", err)
-		writeError(writer, http.StatusInternalServerError, "failed to load capacity")
+		writeLocalizedKeyError(writer, request, http.StatusInternalServerError, msgCapacityLoadFailed)
 		return
 	}
 
+	writer.Header().Set("Content-Language", resolveLocale(request.Header.Get("Accept-Language")))
 	writeJSON(writer, http.StatusOK, applyCapacityFilter(capacity, filter))
 }
 
@@ -141,7 +142,7 @@ func parseCapacityFilter(query url.Values) (capacityFilter, error) {
 	if rawOver := query.Get("overAllocatedOnly"); rawOver != "" {
 		parsedOver, err := strconv.ParseBool(rawOver)
 		if err != nil {
-			return capacityFilter{}, errors.New("overAllocatedOnly must be true or false")
+			return capacityFilter{}, newLocalizedError(msgInvalidOverOnly)
 		}
 		filter.overAllocatedOnly = parsedOver
 	}
@@ -149,7 +150,7 @@ func parseCapacityFilter(query url.Values) (capacityFilter, error) {
 	if rawLimit := query.Get("limit"); rawLimit != "" {
 		parsedLimit, err := strconv.Atoi(rawLimit)
 		if err != nil || parsedLimit <= 0 || parsedLimit > maxPageLimit {
-			return capacityFilter{}, fmt.Errorf("limit must be between 1 and %d", maxPageLimit)
+			return capacityFilter{}, newLocalizedError(msgInvalidLimit, maxPageLimit)
 		}
 		filter.limit = parsedLimit
 	}
@@ -157,7 +158,7 @@ func parseCapacityFilter(query url.Values) (capacityFilter, error) {
 	if rawOffset := query.Get("offset"); rawOffset != "" {
 		parsedOffset, err := strconv.Atoi(rawOffset)
 		if err != nil || parsedOffset < 0 {
-			return capacityFilter{}, errors.New("offset must be a non-negative integer")
+			return capacityFilter{}, newLocalizedError(msgInvalidOffset)
 		}
 		filter.offset = parsedOffset
 	}
@@ -208,7 +209,7 @@ func isPersonOverAllocated(person PersonCapacity) bool {
 // Monday-start dates of the first and last weeks covering [from, to].
 func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 	if fromRaw == "" || toRaw == "" {
-		return time.Time{}, time.Time{}, errors.New("from and to query parameters are required (YYYY-MM-DD)")
+		return time.Time{}, time.Time{}, newLocalizedError(msgMissingDates)
 	}
 
 	fromDate, err := parseISODate("from", fromRaw)
@@ -222,14 +223,14 @@ func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 	}
 
 	if fromDate.After(toDate) {
-		return time.Time{}, time.Time{}, errors.New("from must not be after to")
+		return time.Time{}, time.Time{}, newLocalizedError(msgFromAfterTo)
 	}
 
 	startWeek := mondayOfWeek(fromDate)
 	endWeek := mondayOfWeek(toDate)
 
 	if weekSpanCount(startWeek, endWeek) > maxCapacityWeeks {
-		return time.Time{}, time.Time{}, fmt.Errorf("date range exceeds maximum of %d weeks", maxCapacityWeeks)
+		return time.Time{}, time.Time{}, newLocalizedError(msgRangeExceedsMaxWeeks, maxCapacityWeeks)
 	}
 
 	return startWeek, endWeek, nil
@@ -238,7 +239,7 @@ func parseCapacityRange(fromRaw, toRaw string) (time.Time, time.Time, error) {
 func parseISODate(fieldName, raw string) (time.Time, error) {
 	parsed, err := time.Parse(time.DateOnly, raw)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%s must be a valid YYYY-MM-DD date", fieldName)
+		return time.Time{}, newLocalizedError(msgInvalidDate, fieldName)
 	}
 	return parsed, nil
 }

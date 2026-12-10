@@ -11,6 +11,7 @@ import {
   Typography,
 } from '@mui/material'
 import { formatHours, getCellCapacityStatus } from './dateUtils'
+import { useTranslation } from './i18n'
 import type { PersonCapacity } from './types'
 
 const MAX_WEEKLY_HOURS = 168
@@ -46,6 +47,7 @@ export const PersonRow = memo(function PersonRow({
   onCancelEdit,
   onSaveWeeklyHours,
 }: Props) {
+  const { t } = useTranslation()
   const [draftHours, setDraftHours] = useState(String(person.weeklyHours))
   const [validationError, setValidationError] = useState<string | null>(null)
   const editButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -74,7 +76,7 @@ export const PersonRow = memo(function PersonRow({
       parsed < 0 ||
       parsed > MAX_WEEKLY_HOURS
     ) {
-      setValidationError(`Enter a number between 0 and ${MAX_WEEKLY_HOURS}.`)
+      setValidationError(t('row.validationRange', { max: MAX_WEEKLY_HOURS }))
       return
     }
     setValidationError(null)
@@ -119,11 +121,11 @@ export const PersonRow = memo(function PersonRow({
             spacing={1}
             sx={{ alignItems: 'center', justifyContent: 'space-between' }}
           >
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            <Typography variant="body2" dir="auto" sx={{ fontWeight: 600 }}>
               {person.name}
             </Typography>
             {rowHasOverAllocation && (
-              <Chip label="Over" color="error" variant="outlined" />
+              <Chip label={t('row.overBadge')} color="error" variant="outlined" />
             )}
           </Stack>
 
@@ -143,9 +145,9 @@ export const PersonRow = memo(function PersonRow({
                   minWidth: 0,
                 }}
               >
-                {formatHours(person.weeklyHours)}h / wk · Edit{' '}
+                {t('row.hoursPerWeekEdit', { hours: formatHours(person.weeklyHours) })}{' '}
                 <Box component="span" sx={VISUALLY_HIDDEN_SX}>
-                  weekly hours for {person.name}
+                  {t('row.editScreenReader', { name: person.name })}
                 </Box>
               </Button>
             </Box>
@@ -167,7 +169,7 @@ export const PersonRow = memo(function PersonRow({
                       min: 0,
                       max: MAX_WEEKLY_HOURS,
                       step: 0.5,
-                      'aria-label': `Weekly hours for ${person.name}`,
+                      'aria-label': t('row.weeklyHoursInputLabel', { name: person.name }),
                       'aria-invalid': Boolean(displayedError),
                       'aria-describedby': displayedError ? errorAlertId : undefined,
                     },
@@ -184,7 +186,7 @@ export const PersonRow = memo(function PersonRow({
                   disabled={isSaving}
                   sx={{ height: 30, fontSize: '0.75rem', px: 1.25, minWidth: 0 }}
                 >
-                  {isSaving ? 'Saving…' : 'Save'}
+                  {isSaving ? t('row.saving') : t('row.save')}
                 </Button>
                 <Button
                   size="small"
@@ -193,11 +195,15 @@ export const PersonRow = memo(function PersonRow({
                   onClick={onCancelEdit}
                   sx={{ height: 30, fontSize: '0.75rem', px: 1.25, minWidth: 0 }}
                 >
-                  Cancel
+                  {t('row.cancel')}
                 </Button>
               </Stack>
               {displayedError && (
-                <Alert id={errorAlertId} severity="error" sx={{ mt: 0.75, py: 0, px: 1, fontSize: '0.75rem' }}>
+                <Alert
+                  id={errorAlertId}
+                  severity="error"
+                  sx={{ mt: 0.75, py: 0, px: 1, fontSize: '0.75rem' }}
+                >
                   {displayedError}
                 </Alert>
               )}
@@ -208,17 +214,20 @@ export const PersonRow = memo(function PersonRow({
 
       {person.allocatedHours.map((allocated, weekIndex) => {
         const status = getCellCapacityStatus(allocated, person.weeklyHours)
-        const capacityLabel = `${formatHours(person.weeklyHours)}h`
-        const allocatedLabel = `${formatHours(allocated)}h`
+        const capacityLabel = formatHours(person.weeklyHours)
+        const allocatedLabel = formatHours(allocated)
 
-        let detailLabel = '0h cap'
+        let detailLabel = t('row.zeroCap')
         if (status.isOverAllocated) {
           detailLabel =
             status.utilizationPercent !== null
-              ? `+${formatHours(status.overByHours)}h over (${status.utilizationPercent}%)`
-              : `+${formatHours(status.overByHours)}h over (0h cap)`
+              ? t('row.overDetail', {
+                  over: formatHours(status.overByHours),
+                  percent: status.utilizationPercent,
+                })
+              : t('row.overZeroCapDetail', { over: formatHours(status.overByHours) })
         } else if (status.utilizationPercent !== null) {
-          detailLabel = `${status.utilizationPercent}%`
+          detailLabel = t('row.utilization', { percent: status.utilizationPercent })
         }
 
         return (
@@ -230,7 +239,7 @@ export const PersonRow = memo(function PersonRow({
             }
           >
             <div className="capacity-cell__hours">
-              {allocatedLabel} / {capacityLabel}
+              {t('row.cellHours', { allocated: allocatedLabel, capacity: capacityLabel })}
             </div>
             <span className="capacity-cell__detail">{detailLabel}</span>
           </TableCell>

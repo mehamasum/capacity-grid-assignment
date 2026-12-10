@@ -137,7 +137,10 @@ describe('CapacityGrid', () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith('/api/people/1', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept-Language': 'en',
+        },
         body: JSON.stringify({ weeklyHours: 35, expectedWeeklyHours: 40 }),
       })
     })

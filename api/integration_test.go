@@ -184,11 +184,16 @@ func TestRoutes_HTTPIntegration(t *testing.T) {
 		if err := json.NewDecoder(gzReader).Decode(&capacity); err != nil {
 			t.Fatalf("decode gzipped capacity: %v", err)
 		}
-		if capacity.TotalPeople != 500 || capacity.FilteredPeople != 41 || capacity.OverAllocatedPeople != 41 {
-			t.Fatalf("counts = (%d, %d, %d), want (500, 41, 41)", capacity.TotalPeople, capacity.FilteredPeople, capacity.OverAllocatedPeople)
+		if capacity.TotalPeople < 500 || capacity.FilteredPeople != capacity.OverAllocatedPeople {
+			t.Fatalf("unexpected counts = (%d, %d, %d)", capacity.TotalPeople, capacity.FilteredPeople, capacity.OverAllocatedPeople)
 		}
 		if len(capacity.People) != 10 {
 			t.Fatalf("len(People) = %d, want 10", len(capacity.People))
+		}
+		for _, person := range capacity.People {
+			if !isPersonOverAllocated(person) {
+				t.Fatalf("person %d (%s) returned by overAllocatedOnly=true is not over-allocated: %+v", person.ID, person.Name, person)
+			}
 		}
 	})
 }

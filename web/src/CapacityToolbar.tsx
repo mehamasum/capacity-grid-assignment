@@ -10,6 +10,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
+import { useTranslation } from './i18n'
 
 const RANGE_PRESET_WEEKS = [3, 6, 12] as const
 
@@ -65,10 +66,13 @@ export function CapacityToolbar({
   onOverAllocatedToggle,
   onRefreshConflict,
 }: Props) {
+  const { locale, t } = useTranslation()
+  const numberFormatter = new Intl.NumberFormat(locale)
+
   return (
     <Paper
       component="section"
-      aria-label="Capacity filters and week navigation"
+      aria-label={t('toolbar.sectionLabel')}
       variant="outlined"
       sx={{ p: 2 }}
     >
@@ -89,17 +93,17 @@ export function CapacityToolbar({
           <ButtonGroup
             size="small"
             variant="outlined"
-            aria-label="Week navigation"
+            aria-label={t('toolbar.weekNavigationLabel')}
             sx={{ '& .MuiButton-root': { height: 36, fontSize: '0.875rem', px: 1.5 } }}
           >
-            <Button onClick={() => onShiftWeeks(-1)}>Prev week</Button>
-            <Button onClick={() => onShiftWeeks(1)}>Next week</Button>
+            <Button onClick={() => onShiftWeeks(-1)}>{t('toolbar.prevWeek')}</Button>
+            <Button onClick={() => onShiftWeeks(1)}>{t('toolbar.nextWeek')}</Button>
           </ButtonGroup>
 
           <ButtonGroup
             size="small"
             variant="outlined"
-            aria-label="Range length presets"
+            aria-label={t('toolbar.presetsLabel')}
             sx={{ '& .MuiButton-root': { height: 36, fontSize: '0.875rem', px: 1.25 } }}
           >
             {RANGE_PRESET_WEEKS.map((weeks) => (
@@ -108,13 +112,13 @@ export function CapacityToolbar({
                 variant={activeWeekCount === weeks ? 'contained' : 'outlined'}
                 onClick={() => onSelectPresetWeeks(weeks)}
               >
-                {weeks}w
+                {t('toolbar.presetWeeks', { weeks })}
               </Button>
             ))}
           </ButtonGroup>
 
           <TextField
-            label="From"
+            label={t('toolbar.fromLabel')}
             type="date"
             size="small"
             value={draftFrom}
@@ -126,7 +130,7 @@ export function CapacityToolbar({
             sx={TOOLBAR_CONTROL_SX}
           />
           <TextField
-            label="To"
+            label={t('toolbar.toLabel')}
             type="date"
             size="small"
             value={draftTo}
@@ -145,7 +149,7 @@ export function CapacityToolbar({
             onClick={onResetRange}
             sx={{ height: 36, fontSize: '0.875rem', px: 1.25 }}
           >
-            Reset
+            {t('toolbar.reset')}
           </Button>
         </Stack>
 
@@ -156,9 +160,9 @@ export function CapacityToolbar({
           sx={{ alignItems: 'center', flexWrap: 'wrap' }}
         >
           <TextField
-            label="Filter people"
+            label={t('toolbar.filterPeopleLabel')}
             size="small"
-            placeholder="Search name…"
+            placeholder={t('toolbar.filterPeoplePlaceholder')}
             value={searchQuery}
             onChange={(event) => onSearchChange(event.target.value)}
             sx={TOOLBAR_CONTROL_SX}
@@ -171,7 +175,7 @@ export function CapacityToolbar({
                 onChange={(event) => onOverAllocatedToggle(event.target.checked)}
               />
             }
-            label="Over-allocated only"
+            label={t('toolbar.overAllocatedOnly')}
             slotProps={{ typography: { variant: 'body2' } }}
             sx={{ ml: 0 }}
           />
@@ -190,11 +194,11 @@ export function CapacityToolbar({
           sx={{ mt: 1.5 }}
           action={
             <Button color="inherit" size="small" onClick={onRefreshConflict}>
-              Refresh
+              {t('toolbar.refresh')}
             </Button>
           }
         >
-          Another manager updated this person&apos;s hours. Refresh to load the latest capacity.
+          {t('toolbar.conflictMessage')}
         </Alert>
       )}
 
@@ -206,8 +210,16 @@ export function CapacityToolbar({
           aria-atomic="true"
           sx={{ mt: 1.5 }}
         >
-          Showing {summary.weekCount} {summary.weekCount === 1 ? 'week' : 'weeks'} ({summary.from}{' '}
-          to {summary.to}) · {summary.filteredPeopleCount} of {summary.totalPeopleCount} people ·{' '}
+          {t(
+            summary.weekCount === 1 ? 'summary.showingOneWeek' : 'summary.showingManyWeeks',
+            {
+              count: summary.weekCount,
+              from: summary.from,
+              to: summary.to,
+              filtered: numberFormatter.format(summary.filteredPeopleCount),
+              total: numberFormatter.format(summary.totalPeopleCount),
+            },
+          )}
           <Box
             component="span"
             sx={{
@@ -215,7 +227,9 @@ export function CapacityToolbar({
               fontWeight: summary.overAllocatedCount > 0 ? 600 : 400,
             }}
           >
-            {summary.overAllocatedCount} over-allocated
+            {t('summary.overAllocatedCount', {
+              count: numberFormatter.format(summary.overAllocatedCount),
+            })}
           </Box>
         </Typography>
       )}

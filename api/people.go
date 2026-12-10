@@ -36,8 +36,8 @@ RETURNING id, name, weekly_hours::double precision
 const personExistsQuery = `SELECT EXISTS(SELECT 1 FROM people WHERE id = $1)`
 
 var (
-	errPersonNotFound  = errors.New("person not found")
-	errCapacityConflict = errors.New("weekly hours were updated by another session; refresh and try again")
+	errPersonNotFound   = newLocalizedError(msgPersonNotFound)
+	errCapacityConflict = newLocalizedError(msgCapacityConflict)
 )
 
 type rowQuerier interface {
@@ -68,32 +68,33 @@ type updatePersonInput struct {
 func (s *server) handleUpdatePerson(writer http.ResponseWriter, request *http.Request) {
 	personID, err := parsePersonID(request.PathValue("id"))
 	if err != nil {
-		writeError(writer, http.StatusBadRequest, err.Error())
+		writeLocalizedError(writer, request, http.StatusBadRequest, err)
 		return
 	}
 
 	request.Body = http.MaxBytesReader(writer, request.Body, maxUpdateBodyBytes)
 	input, err := parseUpdatePersonBody(request.Body)
 	if err != nil {
-		writeError(writer, http.StatusBadRequest, err.Error())
+		writeLocalizedError(writer, request, http.StatusBadRequest, err)
 		return
 	}
 
 	person, err := updatePersonWeeklyHours(request.Context(), s.db, personID, input.weeklyHours, input.expectedWeeklyHours)
 	if errors.Is(err, errPersonNotFound) {
-		writeError(writer, http.StatusNotFound, "person not found")
+		writeLocalizedKeyError(writer, request, http.StatusNotFound, msgPersonNotFound)
 		return
 	}
 	if errors.Is(err, errCapacityConflict) {
-		writeError(writer, http.StatusConflict, err.Error())
+		writeLocalizedKeyError(writer, request, http.StatusConflict, msgCapacityConflict)
 		return
 	}
 	if err != nil {
 		log.Printf("update person %d: %v", personID, err)
-		writeError(writer, http.StatusInternalServerError, "failed to update person")
+		writeLocalizedKeyError(writer, request, http.StatusInternalServerError, msgPersonUpdateFailed)
 		return
 	}
 
+	writer.Header().Set("Content-Language", resolveLocale(request.Header.Get("Accept-Language")))
 	writeJSON(writer, http.StatusOK, person)
 }
 
@@ -101,7 +102,7 @@ func parsePersonID(rawID string) (int, error) {
 	// people.id is Postgres serial (signed 32-bit int), so reject > int32 max as 400.
 	personID, err := strconv.ParseInt(rawID, 10, 32)
 	if err != nil || personID <= 0 {
-		return 0, errors.New("person id must be a positive integer")
+		return 0, newLocalizedError(msgInvalidPersonID)
 	}
 	return int(personID), nil
 }
@@ -112,16 +113,16 @@ func parseUpdatePersonBody(body io.Reader) (updatePersonInput, error) {
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(&payload); err != nil {
-		return updatePersonInput{}, errors.New("request body must be valid JSON with weeklyHours")
+		return updatePersonInput{}, newLocalizedError(msgInvalidJSONBody)
 	}
 
 	var trailingToken any
 	if err := decoder.Decode(&trailingToken); !errors.Is(err, io.EOF) {
-		return updatePersonInput{}, errors.New("request body must contain a single JSON object")
+		return updatePersonInput{}, newLocalizedError(msgMultipleJSONObjects)
 	}
 
 	if payload.WeeklyHours == nil {
-		return updatePersonInput{}, errors.New("weeklyHours is required")
+		return updatePersonInput{}, newLocalizedError(msgWeeklyHoursRequired)
 	}
 
 	if err := validateWeeklyHours("weeklyHours", *payload.WeeklyHours); err != nil {
@@ -142,7 +143,7 @@ func parseUpdatePersonBody(body io.Reader) (updatePersonInput, error) {
 
 func validateWeeklyHours(fieldName string, hours float64) error {
 	if math.IsNaN(hours) || math.IsInf(hours, 0) || hours < 0 || hours > maxWeeklyHours {
-		return fmt.Errorf("%s must be between 0 and %.0f", fieldName, maxWeeklyHours)
+		return newLocalizedError(msgHoursOutOfRange, fieldName, maxWeeklyHours)
 	}
 	return nil
 }

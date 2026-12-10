@@ -1,20 +1,5 @@
 import type { CellCapacityStatus } from './types'
 
-const SHORT_MONTHS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-] as const
-
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 /**
@@ -57,16 +42,30 @@ export function shiftIsoDate(isoDate: string, deltaDays: number): string {
 }
 
 /**
- * Formats a Monday-Sunday week column header concisely (e.g. "Dec 29 - Jan 4").
+ * Formats a Monday-Sunday week column header using Intl.DateTimeFormat in UTC.
  */
-export function formatWeekRangeLabel(startIso: string, endIso: string): string {
+export function formatWeekRangeLabel(
+  startIso: string,
+  endIso: string,
+  locale = 'en',
+): string {
   const start = parseIsoDateUtc(startIso)
   const end = parseIsoDateUtc(endIso)
-  const startLabel = `${SHORT_MONTHS[start.getUTCMonth()]} ${start.getUTCDate()}`
+  const monthDayFormatter = new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  })
+  const dayFormatter = new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    timeZone: 'UTC',
+  })
+
+  const startLabel = monthDayFormatter.format(start)
   const endLabel =
     start.getUTCMonth() === end.getUTCMonth()
-      ? String(end.getUTCDate())
-      : `${SHORT_MONTHS[end.getUTCMonth()]} ${end.getUTCDate()}`
+      ? dayFormatter.format(end)
+      : monthDayFormatter.format(end)
   return `${startLabel} – ${endLabel}`
 }
 
