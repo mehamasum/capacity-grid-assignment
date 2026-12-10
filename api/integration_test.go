@@ -164,14 +164,17 @@ func TestRoutes_HTTPIntegration(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
 
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", recorder.Code)
+		result := recorder.Result()
+		defer result.Body.Close()
+
+		if result.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200", result.StatusCode)
 		}
-		if recorder.Header().Get("Content-Encoding") != "gzip" {
-			t.Fatalf("Content-Encoding = %q, want gzip", recorder.Header().Get("Content-Encoding"))
+		if result.Header.Get("Content-Encoding") != "gzip" {
+			t.Fatalf("Content-Encoding = %q, want gzip", result.Header.Get("Content-Encoding"))
 		}
 
-		gzReader, err := gzip.NewReader(recorder.Body)
+		gzReader, err := gzip.NewReader(result.Body)
 		if err != nil {
 			t.Fatalf("gzip reader: %v", err)
 		}

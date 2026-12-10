@@ -106,6 +106,8 @@ export const PersonRow = memo(function PersonRow({
           left: 0,
           zIndex: 1,
           minWidth: 240,
+          maxWidth: 280,
+          overflowWrap: 'anywhere',
           bgcolor: 'background.paper',
           borderRight: '1px solid',
           borderColor: 'divider',

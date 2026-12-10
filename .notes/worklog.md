@@ -23,3 +23,6 @@ left unfinished. Append as you go; a line or two per entry is right.
 - **Optional production upgrades (`api/` & `web/`)**:
   - Added `withGzip` middleware in `api/main.go`, server-side `q`/`overAllocatedOnly`/`limit`/`offset` filtering + `totalPeople`/`filteredPeople`/`overAllocatedPeople` metadata in `api/capacity.go`, and optional `expectedWeeklyHours` optimistic locking (`409 Conflict`) in `api/people.go`.
   - Wired `CapacityGrid` to server-side pagination/filtering (with automatic fallback for in-memory test payloads), added `3w`/`6w`/`12w` presets + `Reset` button, and added a `409 Conflict` refresh banner.
+- **API & frontend hardening**:
+  - Fixed `numeric` vs `float8` equality on `PATCH` `expectedWeeklyHours`, ignored `context.Canceled` log noise, added `http.Server` timeouts, extracted `CapacityToolbar`, stabilized `handleSaveWeeklyHours` via `dataRef` for `React.memo`, fixed stale `overAllocatedPeople` on mid-`GET` `PATCH` reconciliation, and eliminated double `GET` on page 2+ search debounce.
+  - Fixed a critical `withGzip` header ordering bug where `Content-Encoding: gzip` was set after `WriteHeader` (verifying against `recorder.Result().Header` and live `curl --compressed`), added `acceptsGzip` `q=0` parsing, reset pagination on external `from`/`to` prop changes, and capped sticky `Person` column `maxWidth` at `280px`.

@@ -92,26 +92,56 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 type gzipResponseWriter struct {
 	http.ResponseWriter
-	writer    *gzip.Writer
-	wroteBody bool
+	writer      *gzip.Writer
+	wroteHeader bool
+	wroteBody   bool
+	skipGzip    bool
 }
 
 func (g *gzipResponseWriter) WriteHeader(status int) {
-	g.Header().Del("Content-Length")
+	if g.wroteHeader {
+		return
+	}
+	g.wroteHeader = true
+	if status == http.StatusNoContent || status == http.StatusNotModified {
+		g.skipGzip = true
+		g.Header().Del("Content-Encoding")
+	} else {
+		g.Header().Del("Content-Length")
+		g.Header().Set("Content-Encoding", "gzip")
+	}
 	g.ResponseWriter.WriteHeader(status)
 }
 
 func (g *gzipResponseWriter) Write(data []byte) (int, error) {
-	if !g.wroteBody {
-		g.wroteBody = true
-		g.Header().Set("Content-Encoding", "gzip")
+	if !g.wroteHeader {
+		g.WriteHeader(http.StatusOK)
 	}
+	if g.skipGzip {
+		return g.ResponseWriter.Write(data)
+	}
+	g.wroteBody = true
 	return g.writer.Write(data)
+}
+
+func acceptsGzip(acceptEncoding string) bool {
+	for _, part := range strings.Split(acceptEncoding, ",") {
+		coding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
+			continue
+		}
+		if strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0") &&
+			!strings.Contains(strings.ReplaceAll(params, " ", ""), "q=0.") {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func withGzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if !strings.Contains(request.Header.Get("Accept-Encoding"), "gzip") {
+		if !acceptsGzip(request.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(writer, request)
 			return
 		}
@@ -125,7 +155,7 @@ func withGzip(next http.Handler) http.Handler {
 
 		wrapped := &gzipResponseWriter{ResponseWriter: writer, writer: gzWriter}
 		next.ServeHTTP(wrapped, request)
-		if wrapped.wroteBody {
+		if wrapped.wroteBody && !wrapped.skipGzip {
 			_ = gzWriter.Close()
 		} else {
 			gzWriter.Reset(io.Discard)

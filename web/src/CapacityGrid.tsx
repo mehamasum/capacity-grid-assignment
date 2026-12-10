@@ -108,7 +108,16 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
   const isServerPaginated = data?.filteredPeople !== undefined
 
   useEffect(() => {
-    setActiveRange({ from, to })
+    setActiveRange((current) => {
+      if (current.from === from && current.to === to) {
+        return current
+      }
+      setPage(0)
+      if (dataRef.current?.filteredPeople !== undefined) {
+        setServerQuery((prev) => (prev.page === 0 ? prev : { ...prev, page: 0 }))
+      }
+      return { from, to }
+    })
     setDraftFrom(from)
     setDraftTo(to)
     setRangeError(null)
