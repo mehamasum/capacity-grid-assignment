@@ -4,3 +4,7 @@ Running notes on how this got built — decisions, assumptions, dead ends, and a
 left unfinished. Append as you go; a line or two per entry is right.
 
 ---
+
+- **Week & weekday model (`GET /api/capacity`)**: Aligned `from`/`to` to Monday–Sunday ISO weeks and counted overlapping Mon–Fri weekdays (`week_start`..`week_start + 4`), excluding Sat/Sun. In `db/seed.sql`, assignments spanning Mon–Sun (e.g., Ana Ferreira at 8h/day total) sum to 40h on a 5-day week rather than 56h.
+- **Query design**: Separated `people` lookup from the date-windowed weekly `assignments` aggregation instead of `people CROSS JOIN weeks LEFT JOIN assignments`. `EXPLAIN ANALYZE` showed the `CROSS JOIN` scanned all 126k assignments (`~279ms`), whereas pre-filtering `assignments` by `[startWeek, endWeek + 4]` uses `assignments_start_date_end_date_idx` and omits zero-hour rows from the DB result.
+- **Scale & limits**: Capped range at 105 weeks (~2 years) and returned all 500 people ordered by `id`. Server-side pagination/search (`limit`/`offset`/`q`) for rosters of several thousand people is deferred.
