@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  ButtonGroup,
   Checkbox,
   CircularProgress,
   FormControlLabel,
@@ -25,6 +26,14 @@ import type { CapacityResponse } from './types'
 
 const WEEK_STEP_DAYS = 7
 const DEFAULT_ROWS_PER_PAGE = 25
+
+const TOOLBAR_CONTROL_SX = {
+  height: 36,
+  '& .MuiInputBase-root': {
+    height: 36,
+    fontSize: '0.875rem',
+  },
+} as const
 
 type Props = {
   from: string
@@ -183,7 +192,12 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
 
   return (
     <Stack spacing={2}>
-      <Paper variant="outlined" sx={{ p: 2 }}>
+      <Paper
+        component="section"
+        aria-label="Capacity filters and week navigation"
+        variant="outlined"
+        sx={{ p: 2 }}
+      >
         <Stack
           direction={{ xs: 'column', md: 'row' }}
           spacing={1.5}
@@ -198,19 +212,27 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
             useFlexGap
             sx={{ alignItems: 'center', flexWrap: 'wrap' }}
           >
-            <Button variant="outlined" size="small" onClick={() => handleShiftWeeks(-1)}>
-              Prev week
-            </Button>
-            <Button variant="outlined" size="small" onClick={() => handleShiftWeeks(1)}>
-              Next week
-            </Button>
+            <ButtonGroup
+              size="small"
+              variant="outlined"
+              aria-label="Week navigation"
+              sx={{ '& .MuiButton-root': { height: 36, fontSize: '0.875rem', px: 1.5 } }}
+            >
+              <Button onClick={() => handleShiftWeeks(-1)}>Prev week</Button>
+              <Button onClick={() => handleShiftWeeks(1)}>Next week</Button>
+            </ButtonGroup>
+
             <TextField
               label="From"
               type="date"
               size="small"
               value={draftFrom}
               onChange={(event) => handleDateInputChange(event.target.value, draftTo)}
-              slotProps={{ inputLabel: { shrink: true } }}
+              slotProps={{
+                inputLabel: { shrink: true },
+                htmlInput: { 'aria-describedby': rangeError ? 'capacity-range-error' : undefined },
+              }}
+              sx={TOOLBAR_CONTROL_SX}
             />
             <TextField
               label="To"
@@ -218,7 +240,11 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
               size="small"
               value={draftTo}
               onChange={(event) => handleDateInputChange(draftFrom, event.target.value)}
-              slotProps={{ inputLabel: { shrink: true } }}
+              slotProps={{
+                inputLabel: { shrink: true },
+                htmlInput: { 'aria-describedby': rangeError ? 'capacity-range-error' : undefined },
+              }}
+              sx={TOOLBAR_CONTROL_SX}
             />
           </Stack>
 
@@ -237,6 +263,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
                 setSearchQuery(event.target.value)
                 setPage(0)
               }}
+              sx={TOOLBAR_CONTROL_SX}
             />
             <FormControlLabel
               control={
@@ -250,18 +277,26 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
                 />
               }
               label="Over-allocated only"
+              slotProps={{ typography: { variant: 'body2' } }}
+              sx={{ ml: 0 }}
             />
           </Stack>
         </Stack>
 
         {rangeError && (
-          <Alert severity="warning" sx={{ mt: 1.5 }}>
+          <Alert id="capacity-range-error" severity="warning" sx={{ mt: 1.5 }}>
             {rangeError}
           </Alert>
         )}
 
         {data && (
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            aria-live="polite"
+            aria-atomic="true"
+            sx={{ mt: 1.5 }}
+          >
             Showing {data.weeks.length} {data.weeks.length === 1 ? 'week' : 'weeks'} ({data.from} to{' '}
             {data.to}) · {filteredPeople.length} of {data.people.length} people ·{' '}
             <Box
@@ -281,7 +316,11 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
         <Alert
           severity="error"
           action={
-            <Button color="inherit" size="small" onClick={() => setReloadToken((count) => count + 1)}>
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => setReloadToken((count) => count + 1)}
+            >
               Retry
             </Button>
           }
@@ -291,8 +330,14 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       )}
 
       {loading && !data ? (
-        <Stack direction="row" spacing={1.5} role="status" sx={{ py: 4, alignItems: 'center' }}>
-          <CircularProgress size={20} />
+        <Stack
+          direction="row"
+          spacing={1.5}
+          role="status"
+          aria-live="polite"
+          sx={{ py: 4, alignItems: 'center' }}
+        >
+          <CircularProgress size={20} aria-hidden="true" />
           <Typography variant="body2" color="text.secondary">
             Loading capacity…
           </Typography>
@@ -305,11 +350,18 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
         </Paper>
       ) : data ? (
         <Paper variant="outlined">
-          <TableContainer sx={{ maxHeight: '70vh', opacity: loading ? 0.65 : 1 }}>
+          <TableContainer
+            tabIndex={0}
+            aria-label="Team capacity table"
+            aria-busy={loading}
+            sx={{ maxHeight: '70vh', opacity: loading ? 0.65 : 1 }}
+          >
             <Table size="small" stickyHeader aria-label="Team capacity grid">
               <TableHead>
                 <TableRow>
                   <TableCell
+                    component="th"
+                    scope="col"
                     sx={{
                       position: 'sticky',
                       left: 0,
@@ -320,12 +372,21 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
                       fontWeight: 700,
                     }}
                   >
-                    Person
+                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                      Person
+                    </Typography>
                   </TableCell>
                   {data.weeks.map((week) => (
-                    <TableCell key={week.start} sx={{ whiteSpace: 'nowrap', fontWeight: 700 }}>
-                      <Box>{formatWeekRangeLabel(week.start, week.end)}</Box>
-                      <Typography variant="caption" color="text.secondary">
+                    <TableCell
+                      key={week.start}
+                      component="th"
+                      scope="col"
+                      sx={{ whiteSpace: 'nowrap' }}
+                    >
+                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                        {formatWeekRangeLabel(week.start, week.end)}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                         {week.start}
                       </Typography>
                     </TableCell>
@@ -359,6 +420,13 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
             onRowsPerPageChange={(event) => {
               setRowsPerPage(Number(event.target.value))
               setPage(0)
+            }}
+            sx={{
+              borderTop: '1px solid',
+              borderColor: 'divider',
+              '& .MuiTablePagination-selectLabel, & .MuiTablePagination-displayedRows': {
+                fontSize: '0.875rem',
+              },
             }}
           />
         </Paper>

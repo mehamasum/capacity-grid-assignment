@@ -157,4 +157,36 @@ describe('CapacityGrid', () => {
     expect(anaCells[0]).toHaveAttribute('data-overallocated', 'false')
     expect(anaCells[0]).toHaveTextContent('40h / 40h')
   })
+
+  it('supports keyboard Escape focus restoration and accessible validation attributes', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(SAMPLE_CAPACITY))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<CapacityGrid from="2025-12-29" to="2026-01-16" />)
+    await screen.findByText('Ana Ferreira')
+
+    const columnHeaders = screen.getAllByRole('columnheader')
+    expect(columnHeaders[0]).toHaveAttribute('scope', 'col')
+    expect(screen.getByText('Ana Ferreira').closest('th')).toHaveAttribute('scope', 'row')
+
+    const editButton = screen.getByRole('button', { name: /edit weekly hours for ana ferreira/i })
+    fireEvent.click(editButton)
+
+    const input = screen.getByLabelText('Weekly hours for Ana Ferreira')
+    fireEvent.change(input, { target: { value: '-5' } })
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Enter a number between 0 and 168.')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAttribute('aria-describedby', alert.id)
+
+    fireEvent.keyDown(input, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Weekly hours for Ana Ferreira')).not.toBeInTheDocument()
+    })
+    expect(
+      screen.getByRole('button', { name: /edit weekly hours for ana ferreira/i }),
+    ).toHaveFocus()
+  })
 })

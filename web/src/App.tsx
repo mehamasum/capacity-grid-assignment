@@ -6,7 +6,37 @@ import { CapacityGrid } from './CapacityGrid'
 const INITIAL_FROM = '2025-12-29'
 const INITIAL_TO = '2026-01-16'
 
-const theme = createTheme()
+const theme = createTheme({
+  components: {
+    MuiButton: {
+      styleOverrides: {
+        root: {
+          textTransform: 'none',
+          fontWeight: 500,
+        },
+      },
+    },
+    MuiChip: {
+      defaultProps: {
+        size: 'small',
+      },
+      styleOverrides: {
+        sizeSmall: {
+          height: 22,
+          fontSize: '0.75rem',
+          fontWeight: 600,
+        },
+      },
+    },
+    MuiTableCell: {
+      styleOverrides: {
+        root: {
+          fontSize: '0.875rem',
+        },
+      },
+    },
+  },
+})
 
 export function App() {
   const [range, setRange] = useState({ from: INITIAL_FROM, to: INITIAL_TO })
@@ -14,8 +44,8 @@ export function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Container maxWidth="xl" sx={{ py: 4 }}>
-        <Box sx={{ mb: 2 }}>
+      <Container component="main" maxWidth="xl" sx={{ py: 4 }}>
+        <Box component="header" sx={{ mb: 2 }}>
           <Typography variant="h5" component="h1" sx={{ fontWeight: 700 }}>
             Team capacity
           </Typography>

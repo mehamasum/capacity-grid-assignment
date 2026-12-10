@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   Alert,
   Box,
   Button,
+  Chip,
   Stack,
   TableCell,
   TableRow,
@@ -35,12 +36,17 @@ export function PersonRow({
 }: Props) {
   const [draftHours, setDraftHours] = useState(String(person.weeklyHours))
   const [validationError, setValidationError] = useState<string | null>(null)
+  const editButtonRef = useRef<HTMLButtonElement | null>(null)
+  const wasEditingRef = useRef(false)
 
   useEffect(() => {
     if (isEditing) {
       setDraftHours(String(person.weeklyHours))
       setValidationError(null)
+    } else if (wasEditingRef.current) {
+      editButtonRef.current?.focus()
     }
+    wasEditingRef.current = isEditing
   }, [isEditing, person.weeklyHours])
 
   const rowHasOverAllocation = person.allocatedHours.some(
@@ -50,7 +56,12 @@ export function PersonRow({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
     const parsed = Number(draftHours)
-    if (draftHours.trim() === '' || !Number.isFinite(parsed) || parsed < 0 || parsed > MAX_WEEKLY_HOURS) {
+    if (
+      draftHours.trim() === '' ||
+      !Number.isFinite(parsed) ||
+      parsed < 0 ||
+      parsed > MAX_WEEKLY_HOURS
+    ) {
       setValidationError(`Enter a number between 0 and ${MAX_WEEKLY_HOURS}.`)
       return
     }
@@ -65,6 +76,7 @@ export function PersonRow({
   }
 
   const displayedError = validationError ?? saveError
+  const errorAlertId = `person-hours-error-${person.id}`
 
   return (
     <TableRow
@@ -81,13 +93,13 @@ export function PersonRow({
           position: 'sticky',
           left: 0,
           zIndex: 1,
-          minWidth: 230,
+          minWidth: 240,
           bgcolor: 'background.paper',
           borderRight: '1px solid',
           borderColor: 'divider',
         }}
       >
-        <Stack spacing={0.5}>
+        <Stack spacing={0.75}>
           <Stack
             direction="row"
             spacing={1}
@@ -97,24 +109,26 @@ export function PersonRow({
               {person.name}
             </Typography>
             {rowHasOverAllocation && (
-              <Typography
-                variant="caption"
-                color="error.main"
-                sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}
-              >
-                Over
-              </Typography>
+              <Chip label="Over" color="error" variant="outlined" />
             )}
           </Stack>
 
           {!isEditing ? (
             <Box>
               <Button
+                ref={editButtonRef}
                 size="small"
-                variant="text"
+                variant="outlined"
                 onClick={() => onStartEdit(person.id)}
                 aria-label={`Edit weekly hours for ${person.name}`}
-                sx={{ px: 0.75, py: 0.25, minWidth: 0, textTransform: 'none' }}
+                sx={{
+                  height: 24,
+                  px: 1,
+                  borderRadius: 999,
+                  fontSize: '0.75rem',
+                  lineHeight: 1,
+                  minWidth: 0,
+                }}
               >
                 {formatHours(person.weeklyHours)}h / wk · Edit
               </Button>
@@ -138,19 +152,36 @@ export function PersonRow({
                       max: MAX_WEEKLY_HOURS,
                       step: 0.5,
                       'aria-label': `Weekly hours for ${person.name}`,
+                      'aria-invalid': Boolean(displayedError),
+                      'aria-describedby': displayedError ? errorAlertId : undefined,
                     },
                   }}
-                  sx={{ width: 96 }}
+                  sx={{
+                    width: 88,
+                    '& .MuiInputBase-root': { height: 30, fontSize: '0.8125rem' },
+                  }}
                 />
-                <Button type="submit" size="small" variant="contained" disabled={isSaving}>
+                <Button
+                  type="submit"
+                  size="small"
+                  variant="contained"
+                  disabled={isSaving}
+                  sx={{ height: 30, fontSize: '0.75rem', px: 1.25, minWidth: 0 }}
+                >
                   {isSaving ? 'Saving…' : 'Save'}
                 </Button>
-                <Button size="small" variant="text" disabled={isSaving} onClick={onCancelEdit}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={isSaving}
+                  onClick={onCancelEdit}
+                  sx={{ height: 30, fontSize: '0.75rem', px: 1.25, minWidth: 0 }}
+                >
                   Cancel
                 </Button>
               </Stack>
               {displayedError && (
-                <Alert severity="error" sx={{ mt: 0.75, py: 0, px: 1 }}>
+                <Alert id={errorAlertId} severity="error" sx={{ mt: 0.75, py: 0, px: 1, fontSize: '0.75rem' }}>
                   {displayedError}
                 </Alert>
               )}
@@ -181,10 +212,8 @@ export function PersonRow({
             sx={{
               minWidth: 130,
               fontVariantNumeric: 'tabular-nums',
-              bgcolor: status.isOverAllocated ? 'rgba(211, 47, 47, 0.1)' : 'transparent',
-              boxShadow: status.isOverAllocated
-                ? 'inset 3px 0 0 #d32f2f'
-                : 'none',
+              bgcolor: status.isOverAllocated ? 'rgba(211, 47, 47, 0.08)' : 'transparent',
+              boxShadow: status.isOverAllocated ? 'inset 3px 0 0 #d32f2f' : 'none',
             }}
           >
             <Typography
