@@ -29,7 +29,7 @@ RETURNING id, name, weekly_hours::double precision
 const updatePersonIfExpectedQuery = `
 UPDATE people
 SET weekly_hours = $1
-WHERE id = $2 AND weekly_hours = $3
+WHERE id = $2 AND weekly_hours::double precision = $3
 RETURNING id, name, weekly_hours::double precision
 `
 

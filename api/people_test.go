@@ -146,12 +146,17 @@ func TestUpdatePersonWeeklyHours_Integration(t *testing.T) {
 		}
 
 		currentExpected := 24.5
-		zeroed, err := updatePersonWeeklyHours(ctx, tx, personID, 0, &currentExpected)
+		decimalUpdated, err := updatePersonWeeklyHours(ctx, tx, personID, 37.3, &currentExpected)
 		if err != nil {
-			t.Fatalf("update to zero with matching expectedWeeklyHours: %v", err)
+			t.Fatalf("update to 37.3 with matching expectedWeeklyHours: %v", err)
 		}
-		if zeroed.WeeklyHours != 0 {
-			t.Fatalf("zeroed.WeeklyHours = %v, want 0", zeroed.WeeklyHours)
+		decimalExpected := 37.3
+		zeroed, err := updatePersonWeeklyHours(ctx, tx, personID, 0, &decimalExpected)
+		if err != nil {
+			t.Fatalf("update to zero from 37.3: %v", err)
+		}
+		if decimalUpdated.WeeklyHours != 37.3 || zeroed.WeeklyHours != 0 {
+			t.Fatalf("decimal/zero = (%v, %v), want (37.3, 0)", decimalUpdated.WeeklyHours, zeroed.WeeklyHours)
 		}
 
 		start, end, _ := parseCapacityRange("2025-12-29", "2026-01-04")

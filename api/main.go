@@ -14,6 +14,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const (
+	serverReadHeaderTimeout = 5 * time.Second
+	serverReadTimeout       = 15 * time.Second
+	serverWriteTimeout      = 30 * time.Second
+	serverIdleTimeout       = 60 * time.Second
+)
+
 type server struct {
 	db *pgxpool.Pool
 }
@@ -42,10 +49,18 @@ func main() {
 		log.Fatalf("ping: %v", err)
 	}
 
-	s := &server{db: db}
+	srv := &server{db: db}
+	httpServer := &http.Server{
+		Addr:              ":8080",
+		Handler:           srv.routes(),
+		ReadHeaderTimeout: serverReadHeaderTimeout,
+		ReadTimeout:       serverReadTimeout,
+		WriteTimeout:      serverWriteTimeout,
+		IdleTimeout:       serverIdleTimeout,
+	}
 
 	log.Println("listening on :8080")
-	log.Fatal(http.ListenAndServe(":8080", s.routes()))
+	log.Fatal(httpServer.ListenAndServe())
 }
 
 func (s *server) routes() http.Handler {
@@ -77,7 +92,8 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 type gzipResponseWriter struct {
 	http.ResponseWriter
-	writer io.Writer
+	writer    *gzip.Writer
+	wroteBody bool
 }
 
 func (g *gzipResponseWriter) WriteHeader(status int) {
@@ -86,6 +102,10 @@ func (g *gzipResponseWriter) WriteHeader(status int) {
 }
 
 func (g *gzipResponseWriter) Write(data []byte) (int, error) {
+	if !g.wroteBody {
+		g.wroteBody = true
+		g.Header().Set("Content-Encoding", "gzip")
+	}
 	return g.writer.Write(data)
 }
 
@@ -96,12 +116,19 @@ func withGzip(next http.Handler) http.Handler {
 			return
 		}
 
-		writer.Header().Set("Content-Encoding", "gzip")
 		writer.Header().Add("Vary", "Accept-Encoding")
+		gzWriter, err := gzip.NewWriterLevel(writer, gzip.BestSpeed)
+		if err != nil {
+			next.ServeHTTP(writer, request)
+			return
+		}
 
-		gzWriter := gzip.NewWriter(writer)
-		defer gzWriter.Close()
-
-		next.ServeHTTP(&gzipResponseWriter{ResponseWriter: writer, writer: gzWriter}, request)
+		wrapped := &gzipResponseWriter{ResponseWriter: writer, writer: gzWriter}
+		next.ServeHTTP(wrapped, request)
+		if wrapped.wroteBody {
+			_ = gzWriter.Close()
+		} else {
+			gzWriter.Reset(io.Discard)
+		}
 	})
 }

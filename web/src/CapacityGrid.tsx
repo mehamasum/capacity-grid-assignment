@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
-  Box,
   Button,
-  ButtonGroup,
-  Checkbox,
   CircularProgress,
-  FormControlLabel,
   Paper,
   Stack,
   Table,
@@ -16,30 +12,63 @@ import {
   TableHead,
   TablePagination,
   TableRow,
-  TextField,
   Typography,
 } from '@mui/material'
 import { ApiError, fetchCapacity, updatePersonWeeklyHours } from './api'
+import { CapacityToolbar } from './CapacityToolbar'
 import { formatWeekRangeLabel, shiftIsoDate } from './dateUtils'
 import { PersonRow } from './PersonRow'
 import type { CapacityResponse } from './types'
 
 const WEEK_STEP_DAYS = 7
 const DEFAULT_ROWS_PER_PAGE = 25
-const RANGE_PRESET_WEEKS = [3, 6, 12] as const
+const SEARCH_DEBOUNCE_MS = 150
 
-const TOOLBAR_CONTROL_SX = {
-  height: 36,
-  '& .MuiInputBase-root': {
-    height: 36,
-    fontSize: '0.875rem',
-  },
-} as const
+type PatchOverride = {
+  weeklyHours: number
+  patchSeq: number
+}
 
 type Props = {
   from: string
   to: string
   onRangeChange?: (nextFrom: string, nextTo: string) => void
+}
+
+function reconcilePatchedCapacity(
+  response: CapacityResponse,
+  overridesByPerson: Map<number, PatchOverride>,
+  fetchStartPatchSeq: number,
+): CapacityResponse {
+  const newerOverrides = new Map<number, number>()
+  for (const [id, entry] of overridesByPerson.entries()) {
+    if (entry.patchSeq > fetchStartPatchSeq) {
+      newerOverrides.set(id, entry.weeklyHours)
+    }
+  }
+  if (newerOverrides.size === 0) {
+    return response
+  }
+
+  let overDelta = 0
+  const people = response.people.map((person) => {
+    const patchedHours = newerOverrides.get(person.id)
+    if (patchedHours === undefined) return person
+
+    const wasOver = person.allocatedHours.some((hours) => hours > person.weeklyHours)
+    const isNowOver = person.allocatedHours.some((hours) => hours > patchedHours)
+    overDelta += (isNowOver ? 1 : 0) - (wasOver ? 1 : 0)
+    return { ...person, weeklyHours: patchedHours }
+  })
+
+  return {
+    ...response,
+    overAllocatedPeople:
+      response.overAllocatedPeople !== undefined
+        ? Math.max(0, response.overAllocatedPeople + overDelta)
+        : undefined,
+    people,
+  }
 }
 
 export function CapacityGrid({ from, to, onRangeChange }: Props) {
@@ -70,9 +99,11 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
   const [savingPersonId, setSavingPersonId] = useState<number | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saveConflict, setSaveConflict] = useState(false)
+
+  const dataRef = useRef<CapacityResponse | null>(null)
+  dataRef.current = data
   const patchSeqRef = useRef(0)
-  const patchOverridesRef = useRef(new Map<number, { weeklyHours: number; patchSeq: number }>())
-  const serverPaginatedRef = useRef(false)
+  const patchOverridesRef = useRef(new Map<number, PatchOverride>())
 
   const isServerPaginated = data?.filteredPeople !== undefined
 
@@ -86,16 +117,18 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
   useEffect(() => {
     if (!isServerPaginated) {
       setDebouncedQuery(searchQuery)
+      setPage(0)
       return
     }
     const timer = window.setTimeout(() => {
       setDebouncedQuery(searchQuery)
-    }, 150)
+      setPage(0)
+    }, SEARCH_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
   }, [searchQuery, isServerPaginated])
 
   useEffect(() => {
-    if (!serverPaginatedRef.current) {
+    if (!isServerPaginated) {
       return
     }
     setServerQuery((current) => {
@@ -109,7 +142,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       }
       return { page, rowsPerPage, q: debouncedQuery, overAllocatedOnly }
     })
-  }, [page, rowsPerPage, debouncedQuery, overAllocatedOnly])
+  }, [page, rowsPerPage, debouncedQuery, overAllocatedOnly, isServerPaginated])
 
   const commitRange = useCallback(
     (nextFrom: string, nextTo: string) => {
@@ -118,7 +151,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       setDraftTo(nextTo)
       setRangeError(null)
       setPage(0)
-      if (serverPaginatedRef.current) {
+      if (dataRef.current?.filteredPeople !== undefined) {
         setServerQuery((current) => (current.page === 0 ? current : { ...current, page: 0 }))
       }
       onRangeChange?.(nextFrom, nextTo)
@@ -140,27 +173,11 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       overAllocatedOnly: serverQuery.overAllocatedOnly || undefined,
     })
       .then((response) => {
-        serverPaginatedRef.current = response.filteredPeople !== undefined
-        // Re-apply any PATCH that committed while this GET was already in flight so
-        // navigating weeks mid-save cannot overwrite newer capacity with a stale snapshot.
-        const newerOverrides = new Map<number, number>()
-        for (const [id, entry] of patchOverridesRef.current.entries()) {
-          if (entry.patchSeq > fetchStartPatchSeq) {
-            newerOverrides.set(id, entry.weeklyHours)
-          }
-        }
-        const reconciled =
-          newerOverrides.size === 0
-            ? response
-            : {
-                ...response,
-                people: response.people.map((person) => {
-                  const patchedHours = newerOverrides.get(person.id)
-                  return patchedHours !== undefined
-                    ? { ...person, weeklyHours: patchedHours }
-                    : person
-                }),
-              }
+        const reconciled = reconcilePatchedCapacity(
+          response,
+          patchOverridesRef.current,
+          fetchStartPatchSeq,
+        )
         setData(reconciled)
         setLoading(false)
       })
@@ -219,57 +236,54 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     setSaveConflict(false)
   }, [])
 
-  const handleSaveWeeklyHours = useCallback(
-    async (personId: number, weeklyHours: number) => {
-      setSavingPersonId(personId)
-      setSaveError(null)
-      setSaveConflict(false)
+  const handleSaveWeeklyHours = useCallback(async (personId: number, weeklyHours: number) => {
+    setSavingPersonId(personId)
+    setSaveError(null)
+    setSaveConflict(false)
 
-      const currentPerson = data?.people.find((person) => person.id === personId)
+    const currentPerson = dataRef.current?.people.find((person) => person.id === personId)
 
-      try {
-        const updated = await updatePersonWeeklyHours(
-          personId,
-          weeklyHours,
-          currentPerson?.weeklyHours,
-        )
-        patchSeqRef.current += 1
-        patchOverridesRef.current.set(updated.id, {
-          weeklyHours: updated.weeklyHours,
-          patchSeq: patchSeqRef.current,
+    try {
+      const updated = await updatePersonWeeklyHours(
+        personId,
+        weeklyHours,
+        currentPerson?.weeklyHours,
+      )
+      patchSeqRef.current += 1
+      patchOverridesRef.current.set(updated.id, {
+        weeklyHours: updated.weeklyHours,
+        patchSeq: patchSeqRef.current,
+      })
+      // Patch local row state from the authoritative PATCH response rather than
+      // refetching all rows; allocations do not depend on weeklyHours.
+      setData((current) => {
+        if (!current) return current
+        let overDelta = 0
+        const updatedPeople = current.people.map((person) => {
+          if (person.id !== updated.id) return person
+          const wasOver = person.allocatedHours.some((hours) => hours > person.weeklyHours)
+          const isNowOver = person.allocatedHours.some((hours) => hours > updated.weeklyHours)
+          overDelta = (isNowOver ? 1 : 0) - (wasOver ? 1 : 0)
+          return { ...person, weeklyHours: updated.weeklyHours }
         })
-        // Patch local row state from the authoritative PATCH response rather than
-        // refetching all rows; allocations do not depend on weeklyHours.
-        setData((current) => {
-          if (!current) return current
-          let overDelta = 0
-          const updatedPeople = current.people.map((person) => {
-            if (person.id !== updated.id) return person
-            const wasOver = person.allocatedHours.some((hours) => hours > person.weeklyHours)
-            const isNowOver = person.allocatedHours.some((hours) => hours > updated.weeklyHours)
-            overDelta = (isNowOver ? 1 : 0) - (wasOver ? 1 : 0)
-            return { ...person, weeklyHours: updated.weeklyHours }
-          })
-          return {
-            ...current,
-            overAllocatedPeople:
-              current.overAllocatedPeople !== undefined
-                ? Math.max(0, current.overAllocatedPeople + overDelta)
-                : undefined,
-            people: updatedPeople,
-          }
-        })
-        setEditingPersonId(null)
-      } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Failed to update weekly hours'
-        setSaveError(message)
-        setSaveConflict(error instanceof ApiError && error.status === 409)
-      } finally {
-        setSavingPersonId(null)
-      }
-    },
-    [data?.people],
-  )
+        return {
+          ...current,
+          overAllocatedPeople:
+            current.overAllocatedPeople !== undefined
+              ? Math.max(0, current.overAllocatedPeople + overDelta)
+              : undefined,
+          people: updatedPeople,
+        }
+      })
+      setEditingPersonId(null)
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Failed to update weekly hours'
+      setSaveError(message)
+      setSaveConflict(error instanceof ApiError && error.status === 409)
+    } finally {
+      setSavingPersonId(null)
+    }
+  }, [])
 
   const overAllocatedIds = useMemo(() => {
     const ids = new Set<number>()
@@ -314,175 +328,43 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
 
   return (
     <Stack spacing={2}>
-      <Paper
-        component="section"
-        aria-label="Capacity filters and week navigation"
-        variant="outlined"
-        sx={{ p: 2 }}
-      >
-        <Stack
-          direction={{ xs: 'column', lg: 'row' }}
-          spacing={1.5}
-          sx={{
-            alignItems: { xs: 'stretch', lg: 'center' },
-            justifyContent: 'space-between',
-          }}
-        >
-          <Stack
-            direction="row"
-            spacing={1}
-            useFlexGap
-            sx={{ alignItems: 'center', flexWrap: 'wrap' }}
-          >
-            <ButtonGroup
-              size="small"
-              variant="outlined"
-              aria-label="Week navigation"
-              sx={{ '& .MuiButton-root': { height: 36, fontSize: '0.875rem', px: 1.5 } }}
-            >
-              <Button onClick={() => handleShiftWeeks(-1)}>Prev week</Button>
-              <Button onClick={() => handleShiftWeeks(1)}>Next week</Button>
-            </ButtonGroup>
-
-            <ButtonGroup
-              size="small"
-              variant="outlined"
-              aria-label="Range length presets"
-              sx={{ '& .MuiButton-root': { height: 36, fontSize: '0.875rem', px: 1.25 } }}
-            >
-              {RANGE_PRESET_WEEKS.map((weeks) => (
-                <Button
-                  key={weeks}
-                  variant={data?.weeks.length === weeks ? 'contained' : 'outlined'}
-                  onClick={() => handleSelectPresetWeeks(weeks)}
-                >
-                  {weeks}w
-                </Button>
-              ))}
-            </ButtonGroup>
-
-            <TextField
-              label="From"
-              type="date"
-              size="small"
-              value={draftFrom}
-              onChange={(event) => handleDateInputChange(event.target.value, draftTo)}
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: { 'aria-describedby': rangeError ? 'capacity-range-error' : undefined },
-              }}
-              sx={TOOLBAR_CONTROL_SX}
-            />
-            <TextField
-              label="To"
-              type="date"
-              size="small"
-              value={draftTo}
-              onChange={(event) => handleDateInputChange(draftFrom, event.target.value)}
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: { 'aria-describedby': rangeError ? 'capacity-range-error' : undefined },
-              }}
-              sx={TOOLBAR_CONTROL_SX}
-            />
-
-            <Button
-              size="small"
-              variant="text"
-              disabled={isDefaultRange}
-              onClick={handleResetRange}
-              sx={{ height: 36, fontSize: '0.875rem', px: 1.25 }}
-            >
-              Reset
-            </Button>
-          </Stack>
-
-          <Stack
-            direction="row"
-            spacing={1.5}
-            useFlexGap
-            sx={{ alignItems: 'center', flexWrap: 'wrap' }}
-          >
-            <TextField
-              label="Filter people"
-              size="small"
-              placeholder="Search name…"
-              value={searchQuery}
-              onChange={(event) => {
-                setSearchQuery(event.target.value)
-                setPage(0)
-              }}
-              sx={TOOLBAR_CONTROL_SX}
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  size="small"
-                  checked={overAllocatedOnly}
-                  onChange={(event) => {
-                    setOverAllocatedOnly(event.target.checked)
-                    setPage(0)
-                  }}
-                />
+      <CapacityToolbar
+        draftFrom={draftFrom}
+        draftTo={draftTo}
+        activeWeekCount={data?.weeks.length}
+        isDefaultRange={isDefaultRange}
+        rangeError={rangeError}
+        saveConflict={saveConflict}
+        searchQuery={searchQuery}
+        overAllocatedOnly={overAllocatedOnly}
+        summary={
+          data
+            ? {
+                weekCount: data.weeks.length,
+                from: data.from,
+                to: data.to,
+                filteredPeopleCount,
+                totalPeopleCount,
+                overAllocatedCount,
               }
-              label="Over-allocated only"
-              slotProps={{ typography: { variant: 'body2' } }}
-              sx={{ ml: 0 }}
-            />
-          </Stack>
-        </Stack>
-
-        {rangeError && (
-          <Alert id="capacity-range-error" severity="warning" sx={{ mt: 1.5 }}>
-            {rangeError}
-          </Alert>
-        )}
-
-        {saveConflict && (
-          <Alert
-            severity="warning"
-            sx={{ mt: 1.5 }}
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => {
-                  setSaveConflict(false)
-                  setSaveError(null)
-                  setEditingPersonId(null)
-                  setReloadToken((count) => count + 1)
-                }}
-              >
-                Refresh
-              </Button>
-            }
-          >
-            Another manager updated this person&apos;s hours. Refresh to load the latest capacity.
-          </Alert>
-        )}
-
-        {data && (
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            aria-live="polite"
-            aria-atomic="true"
-            sx={{ mt: 1.5 }}
-          >
-            Showing {data.weeks.length} {data.weeks.length === 1 ? 'week' : 'weeks'} ({data.from} to{' '}
-            {data.to}) · {filteredPeopleCount} of {totalPeopleCount} people ·{' '}
-            <Box
-              component="span"
-              sx={{
-                color: overAllocatedCount > 0 ? 'error.main' : 'text.secondary',
-                fontWeight: overAllocatedCount > 0 ? 600 : 400,
-              }}
-            >
-              {overAllocatedCount} over-allocated
-            </Box>
-          </Typography>
-        )}
-      </Paper>
+            : null
+        }
+        onShiftWeeks={handleShiftWeeks}
+        onSelectPresetWeeks={handleSelectPresetWeeks}
+        onDateInputChange={handleDateInputChange}
+        onResetRange={handleResetRange}
+        onSearchChange={setSearchQuery}
+        onOverAllocatedToggle={(checked) => {
+          setOverAllocatedOnly(checked)
+          setPage(0)
+        }}
+        onRefreshConflict={() => {
+          setSaveConflict(false)
+          setSaveError(null)
+          setEditingPersonId(null)
+          setReloadToken((count) => count + 1)
+        }}
+      />
 
       {loadError && (
         <Alert

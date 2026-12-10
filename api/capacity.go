@@ -123,6 +123,9 @@ func (s *server) handleCapacity(writer http.ResponseWriter, request *http.Reques
 
 	capacity, err := fetchCapacity(request.Context(), s.db, startWeek, endWeek)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 		log.Printf("fetch capacity: %v", err)
 		writeError(writer, http.StatusInternalServerError, "failed to load capacity")
 		return
@@ -272,7 +275,7 @@ func queryPeople(ctx context.Context, db dbQuerier) ([]personRow, error) {
 	}
 	defer rows.Close()
 
-	var people []personRow
+	people := make([]personRow, 0, 512)
 	for rows.Next() {
 		var person personRow
 		if err := rows.Scan(&person.id, &person.name, &person.weeklyHours); err != nil {
@@ -300,7 +303,7 @@ func queryWeeklyAllocations(ctx context.Context, db dbQuerier, startWeek, endWee
 	}
 	defer rows.Close()
 
-	var allocations []allocationRow
+	allocations := make([]allocationRow, 0, 512)
 	for rows.Next() {
 		var allocation allocationRow
 		if err := rows.Scan(&allocation.personID, &allocation.weekStart, &allocation.allocatedHours); err != nil {
