@@ -19,13 +19,14 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { fetchCapacity, updatePersonWeeklyHours } from './api'
+import { ApiError, fetchCapacity, updatePersonWeeklyHours } from './api'
 import { formatWeekRangeLabel, shiftIsoDate } from './dateUtils'
 import { PersonRow } from './PersonRow'
 import type { CapacityResponse } from './types'
 
 const WEEK_STEP_DAYS = 7
 const DEFAULT_ROWS_PER_PAGE = 25
+const RANGE_PRESET_WEEKS = [3, 6, 12] as const
 
 const TOOLBAR_CONTROL_SX = {
   height: 36,
@@ -42,6 +43,7 @@ type Props = {
 }
 
 export function CapacityGrid({ from, to, onRangeChange }: Props) {
+  const initialRangeRef = useRef({ from, to })
   const [activeRange, setActiveRange] = useState({ from, to })
   const [draftFrom, setDraftFrom] = useState(from)
   const [draftTo, setDraftTo] = useState(to)
@@ -53,15 +55,26 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
   const [reloadToken, setReloadToken] = useState(0)
 
   const [searchQuery, setSearchQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
   const [overAllocatedOnly, setOverAllocatedOnly] = useState(false)
   const [page, setPage] = useState(0)
   const [rowsPerPage, setRowsPerPage] = useState(DEFAULT_ROWS_PER_PAGE)
+  const [serverQuery, setServerQuery] = useState({
+    page: 0,
+    rowsPerPage: DEFAULT_ROWS_PER_PAGE,
+    q: '',
+    overAllocatedOnly: false,
+  })
 
   const [editingPersonId, setEditingPersonId] = useState<number | null>(null)
   const [savingPersonId, setSavingPersonId] = useState<number | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveConflict, setSaveConflict] = useState(false)
   const patchSeqRef = useRef(0)
   const patchOverridesRef = useRef(new Map<number, { weeklyHours: number; patchSeq: number }>())
+  const serverPaginatedRef = useRef(false)
+
+  const isServerPaginated = data?.filteredPeople !== undefined
 
   useEffect(() => {
     setActiveRange({ from, to })
@@ -70,6 +83,34 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     setRangeError(null)
   }, [from, to])
 
+  useEffect(() => {
+    if (!isServerPaginated) {
+      setDebouncedQuery(searchQuery)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchQuery)
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [searchQuery, isServerPaginated])
+
+  useEffect(() => {
+    if (!serverPaginatedRef.current) {
+      return
+    }
+    setServerQuery((current) => {
+      if (
+        current.page === page &&
+        current.rowsPerPage === rowsPerPage &&
+        current.q === debouncedQuery &&
+        current.overAllocatedOnly === overAllocatedOnly
+      ) {
+        return current
+      }
+      return { page, rowsPerPage, q: debouncedQuery, overAllocatedOnly }
+    })
+  }, [page, rowsPerPage, debouncedQuery, overAllocatedOnly])
+
   const commitRange = useCallback(
     (nextFrom: string, nextTo: string) => {
       setActiveRange({ from: nextFrom, to: nextTo })
@@ -77,6 +118,9 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       setDraftTo(nextTo)
       setRangeError(null)
       setPage(0)
+      if (serverPaginatedRef.current) {
+        setServerQuery((current) => (current.page === 0 ? current : { ...current, page: 0 }))
+      }
       onRangeChange?.(nextFrom, nextTo)
     },
     [onRangeChange],
@@ -88,8 +132,15 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     setLoading(true)
     setLoadError(null)
 
-    fetchCapacity(activeRange.from, activeRange.to, controller.signal)
+    fetchCapacity(activeRange.from, activeRange.to, {
+      signal: controller.signal,
+      limit: serverQuery.rowsPerPage,
+      offset: serverQuery.page * serverQuery.rowsPerPage,
+      q: serverQuery.q || undefined,
+      overAllocatedOnly: serverQuery.overAllocatedOnly || undefined,
+    })
       .then((response) => {
+        serverPaginatedRef.current = response.filteredPeople !== undefined
         // Re-apply any PATCH that committed while this GET was already in flight so
         // navigating weeks mid-save cannot overwrite newer capacity with a stale snapshot.
         const newerOverrides = new Map<number, number>()
@@ -123,7 +174,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       })
 
     return () => controller.abort()
-  }, [activeRange.from, activeRange.to, reloadToken])
+  }, [activeRange.from, activeRange.to, reloadToken, serverQuery])
 
   const handleShiftWeeks = (deltaWeeks: number) => {
     const deltaDays = deltaWeeks * WEEK_STEP_DAYS
@@ -131,6 +182,14 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       shiftIsoDate(activeRange.from, deltaDays),
       shiftIsoDate(activeRange.to, deltaDays),
     )
+  }
+
+  const handleSelectPresetWeeks = (weekCount: number) => {
+    commitRange(activeRange.from, shiftIsoDate(activeRange.from, weekCount * WEEK_STEP_DAYS - 1))
+  }
+
+  const handleResetRange = () => {
+    commitRange(initialRangeRef.current.from, initialRangeRef.current.to)
   }
 
   const handleDateInputChange = (nextFrom: string, nextTo: string) => {
@@ -151,43 +210,66 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
   const handleStartEdit = useCallback((personId: number) => {
     setEditingPersonId(personId)
     setSaveError(null)
+    setSaveConflict(false)
   }, [])
 
   const handleCancelEdit = useCallback(() => {
     setEditingPersonId(null)
     setSaveError(null)
+    setSaveConflict(false)
   }, [])
 
-  const handleSaveWeeklyHours = useCallback(async (personId: number, weeklyHours: number) => {
-    setSavingPersonId(personId)
-    setSaveError(null)
+  const handleSaveWeeklyHours = useCallback(
+    async (personId: number, weeklyHours: number) => {
+      setSavingPersonId(personId)
+      setSaveError(null)
+      setSaveConflict(false)
 
-    try {
-      const updated = await updatePersonWeeklyHours(personId, weeklyHours)
-      patchSeqRef.current += 1
-      patchOverridesRef.current.set(updated.id, {
-        weeklyHours: updated.weeklyHours,
-        patchSeq: patchSeqRef.current,
-      })
-      // Patch local row state from the authoritative PATCH response rather than
-      // refetching all 500+ rows; allocations do not depend on weeklyHours.
-      setData((current) => {
-        if (!current) return current
-        return {
-          ...current,
-          people: current.people.map((person) =>
-            person.id === updated.id ? { ...person, weeklyHours: updated.weeklyHours } : person,
-          ),
-        }
-      })
-      setEditingPersonId(null)
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to update weekly hours'
-      setSaveError(message)
-    } finally {
-      setSavingPersonId(null)
-    }
-  }, [])
+      const currentPerson = data?.people.find((person) => person.id === personId)
+
+      try {
+        const updated = await updatePersonWeeklyHours(
+          personId,
+          weeklyHours,
+          currentPerson?.weeklyHours,
+        )
+        patchSeqRef.current += 1
+        patchOverridesRef.current.set(updated.id, {
+          weeklyHours: updated.weeklyHours,
+          patchSeq: patchSeqRef.current,
+        })
+        // Patch local row state from the authoritative PATCH response rather than
+        // refetching all rows; allocations do not depend on weeklyHours.
+        setData((current) => {
+          if (!current) return current
+          let overDelta = 0
+          const updatedPeople = current.people.map((person) => {
+            if (person.id !== updated.id) return person
+            const wasOver = person.allocatedHours.some((hours) => hours > person.weeklyHours)
+            const isNowOver = person.allocatedHours.some((hours) => hours > updated.weeklyHours)
+            overDelta = (isNowOver ? 1 : 0) - (wasOver ? 1 : 0)
+            return { ...person, weeklyHours: updated.weeklyHours }
+          })
+          return {
+            ...current,
+            overAllocatedPeople:
+              current.overAllocatedPeople !== undefined
+                ? Math.max(0, current.overAllocatedPeople + overDelta)
+                : undefined,
+            people: updatedPeople,
+          }
+        })
+        setEditingPersonId(null)
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : 'Failed to update weekly hours'
+        setSaveError(message)
+        setSaveConflict(error instanceof ApiError && error.status === 409)
+      } finally {
+        setSavingPersonId(null)
+      }
+    },
+    [data?.people],
+  )
 
   const overAllocatedIds = useMemo(() => {
     const ids = new Set<number>()
@@ -200,10 +282,10 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
     return ids
   }, [data])
 
-  const overAllocatedCount = overAllocatedIds.size
-
   const filteredPeople = useMemo(() => {
     if (!data) return []
+    if (isServerPaginated) return data.people
+
     const normalizedQuery = searchQuery.trim().toLowerCase()
     return data.people.filter((person) => {
       if (normalizedQuery && !person.name.toLowerCase().includes(normalizedQuery)) {
@@ -214,12 +296,21 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
       }
       return true
     })
-  }, [data, searchQuery, overAllocatedOnly, overAllocatedIds])
+  }, [data, isServerPaginated, searchQuery, overAllocatedOnly, overAllocatedIds])
 
   const paginatedPeople = useMemo(() => {
+    if (isServerPaginated) return filteredPeople
     const startIndex = page * rowsPerPage
     return filteredPeople.slice(startIndex, startIndex + rowsPerPage)
-  }, [filteredPeople, page, rowsPerPage])
+  }, [isServerPaginated, filteredPeople, page, rowsPerPage])
+
+  const totalPeopleCount = data?.totalPeople ?? data?.people.length ?? 0
+  const filteredPeopleCount = data?.filteredPeople ?? filteredPeople.length
+  const overAllocatedCount = data?.overAllocatedPeople ?? overAllocatedIds.size
+
+  const isDefaultRange =
+    activeRange.from === initialRangeRef.current.from &&
+    activeRange.to === initialRangeRef.current.to
 
   return (
     <Stack spacing={2}>
@@ -230,10 +321,10 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
         sx={{ p: 2 }}
       >
         <Stack
-          direction={{ xs: 'column', md: 'row' }}
+          direction={{ xs: 'column', lg: 'row' }}
           spacing={1.5}
           sx={{
-            alignItems: { xs: 'stretch', md: 'center' },
+            alignItems: { xs: 'stretch', lg: 'center' },
             justifyContent: 'space-between',
           }}
         >
@@ -251,6 +342,23 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
             >
               <Button onClick={() => handleShiftWeeks(-1)}>Prev week</Button>
               <Button onClick={() => handleShiftWeeks(1)}>Next week</Button>
+            </ButtonGroup>
+
+            <ButtonGroup
+              size="small"
+              variant="outlined"
+              aria-label="Range length presets"
+              sx={{ '& .MuiButton-root': { height: 36, fontSize: '0.875rem', px: 1.25 } }}
+            >
+              {RANGE_PRESET_WEEKS.map((weeks) => (
+                <Button
+                  key={weeks}
+                  variant={data?.weeks.length === weeks ? 'contained' : 'outlined'}
+                  onClick={() => handleSelectPresetWeeks(weeks)}
+                >
+                  {weeks}w
+                </Button>
+              ))}
             </ButtonGroup>
 
             <TextField
@@ -277,6 +385,16 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
               }}
               sx={TOOLBAR_CONTROL_SX}
             />
+
+            <Button
+              size="small"
+              variant="text"
+              disabled={isDefaultRange}
+              onClick={handleResetRange}
+              sx={{ height: 36, fontSize: '0.875rem', px: 1.25 }}
+            >
+              Reset
+            </Button>
           </Stack>
 
           <Stack
@@ -320,6 +438,29 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
           </Alert>
         )}
 
+        {saveConflict && (
+          <Alert
+            severity="warning"
+            sx={{ mt: 1.5 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  setSaveConflict(false)
+                  setSaveError(null)
+                  setEditingPersonId(null)
+                  setReloadToken((count) => count + 1)
+                }}
+              >
+                Refresh
+              </Button>
+            }
+          >
+            Another manager updated this person&apos;s hours. Refresh to load the latest capacity.
+          </Alert>
+        )}
+
         {data && (
           <Typography
             variant="body2"
@@ -329,7 +470,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
             sx={{ mt: 1.5 }}
           >
             Showing {data.weeks.length} {data.weeks.length === 1 ? 'week' : 'weeks'} ({data.from} to{' '}
-            {data.to}) · {filteredPeople.length} of {data.people.length} people ·{' '}
+            {data.to}) · {filteredPeopleCount} of {totalPeopleCount} people ·{' '}
             <Box
               component="span"
               sx={{
@@ -373,7 +514,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
             Loading capacity…
           </Typography>
         </Stack>
-      ) : data && filteredPeople.length === 0 ? (
+      ) : data && paginatedPeople.length === 0 ? (
         <Paper variant="outlined" sx={{ p: 3 }}>
           <Typography variant="body2" color="text.secondary">
             No people match the current filter.
@@ -443,7 +584,7 @@ export function CapacityGrid({ from, to, onRangeChange }: Props) {
 
           <TablePagination
             component="div"
-            count={filteredPeople.length}
+            count={filteredPeopleCount}
             page={page}
             rowsPerPage={rowsPerPage}
             rowsPerPageOptions={[25, 50, 100]}
